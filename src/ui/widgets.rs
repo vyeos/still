@@ -1,4 +1,4 @@
-//! Small building blocks shared by the viewer: buttons, labels, keys, tooltips.
+//! Small building blocks shared by the UI regions: buttons, labels, keys, tooltips.
 //! Sizes and radii follow docs/DESIGN.md.
 
 use std::time::Duration;

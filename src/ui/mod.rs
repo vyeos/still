@@ -1,0 +1,146 @@
+//! Everything that draws. Each file renders one region of the window:
+//!
+//! ```text
+//! ┌──────────────────────── titlebar ────────────────────────┐
+//! │                                                          │
+//! │  stage: the image, crop overlay, empty / error states,   │
+//! │         on-screen message, help panel                    │
+//! │                                                          │
+//! ├──────────────── bars: view bar or crop bar ──────────────┤
+//! full screen: the title and bar float over the stage (bars)
+//! ```
+//!
+//! [`widgets`] holds the small shared pieces (buttons, labels, keys, tooltips).
+//! Colors and fonts are in [`crate::theme`]; the rules behind them in docs/DESIGN.md.
+
+mod bars;
+mod help;
+mod stage;
+mod titlebar;
+pub mod widgets;
+
+use gpui::{prelude::*, *};
+
+use crate::document;
+use crate::theme::{self, UI_FONT};
+use crate::viewer::Viewer;
+use crate::viewer::keys::{
+    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, RotateCcw, RotateCw, Save, SwapAspect, ToggleCrop,
+    ToggleFullscreen, ToggleHelp, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+};
+
+impl Render for Viewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.prepare_frame(window, cx);
+
+        let fullscreen = self.fullscreen;
+        let hide_cursor = fullscreen && !self.chrome_visible;
+        let this = cx.entity().downgrade();
+
+        div()
+            .id("viewer")
+            .key_context("Viewer")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::stage())
+            .font_family(UI_FONT)
+            .text_size(px(theme::UI_SIZE))
+            .text_color(theme::text())
+            .when(hide_cursor, |d| d.cursor(CursorStyle::None))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.prompt_open(cx)))
+            .on_action(cx.listener(|this, _: &Prev, _, cx| this.step_file(-1, cx)))
+            .on_action(cx.listener(|this, _: &Next, _, cx| this.step_file(1, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.step_zoom(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.step_zoom(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_to(None, None, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomActual, window, cx| this.zoom_to(Some(1.), None, window, cx)))
+            .on_action(cx.listener(|this, _: &RotateCw, _, cx| this.rotate(true, cx)))
+            .on_action(cx.listener(|this, _: &RotateCcw, _, cx| this.rotate(false, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
+            .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
+            .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
+            .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
+            .on_action(cx.listener(|this, _: &Save, _, cx| this.prompt_save(cx)))
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                if let Some(path) = paths.paths().first() {
+                    this.open(path.clone(), cx);
+                }
+            }))
+            // Window-wide pointer tracking: drags keep working outside the stage.
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let on_move = this.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                on_move.update(cx, |viewer, cx| viewer.pointer_moved(event, window, cx)).ok();
+                            }
+                        });
+                        let on_up = this.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Bubble
+                                && matches!(event.button, MouseButton::Left | MouseButton::Middle)
+                            {
+                                on_up.update(cx, |viewer, cx| viewer.mouse_up(cx)).ok();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
+            .when(!fullscreen, |d| d.child(self.render_titlebar(window, cx)))
+            .child(self.render_stage(window, cx))
+            .when(!fullscreen, |d| d.child(self.render_bottom_bar(window, cx)))
+    }
+}
+
+impl Viewer {
+    /// Per-frame bookkeeping before drawing: freeing replaced textures, noticing
+    /// full screen, and keeping the window title in step.
+    fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Textures that were replaced are no longer in the scene being built: free their GPU memory.
+        for image in self.retired.drain(..) {
+            cx.drop_image(image, Some(window));
+        }
+
+        let fullscreen = window.is_fullscreen();
+        if fullscreen != self.fullscreen {
+            self.fullscreen = fullscreen;
+            self.chrome_visible = true;
+            self.chrome_gen += 1;
+            if fullscreen {
+                self.reveal_chrome(cx);
+            }
+        }
+
+        let title = if self.title.is_empty() { SharedString::from("Glint") } else { self.title.clone() };
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
+    }
+
+    /// "4032×3024 · JPEG · 2.4 MB"
+    pub(crate) fn details(&self) -> Option<String> {
+        let doc = self.doc.as_ref()?;
+        let (w, h) = doc.picture.size();
+        let mut parts = vec![format!("{w}×{h}")];
+        if let Some(format) = doc.format {
+            parts.push(document::format_name(format).to_string());
+        }
+        if doc.bytes > 0 {
+            parts.push(document::format_bytes(doc.bytes));
+        }
+        if !doc.edits.is_empty() {
+            parts.push("Edited".to_string());
+        }
+        Some(parts.join("  ·  "))
+    }
+}

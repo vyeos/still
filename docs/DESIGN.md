@@ -38,7 +38,7 @@ brand mark. This copy describes the rules as Glint uses them.
   stretch. Ask for `"Barlow"` on Windows and `"Barlow Semi Condensed"`
   elsewhere (see `src/theme.rs`).
 - GPUI has no letter spacing, so tracked capitals are built letter by letter
-  (`label()` in `src/ui.rs`: 1.5 px between letters, 6 px between words).
+  (`label()` in `src/ui/widgets.rs`: 1.5 px between letters, 6 px between words).
 - Sentence case everywhere except small labels. Short, plain copy: "Open an
   image to view it", not "Get started with your photo journey".
 

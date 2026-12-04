@@ -1,0 +1,128 @@
+//! Crop mode: the crop rectangle, its aspect ratio, and the conversions between
+//! screen and image pixels. The rectangle geometry itself is in [`crate::crop`].
+
+use gpui::*;
+
+use super::Viewer;
+use super::edits::Job;
+use crate::crop::{self, Aspect, Rect};
+use crate::document::Edit;
+
+/// How far from a crop edge or corner (logical pixels) the pointer still grabs it.
+pub const HANDLE_REACH: f32 = 10.;
+/// Space around the image in crop mode, so handles at the edges stay reachable.
+pub const CROP_INSET: f32 = 28.;
+
+/// Crop mode: the rectangle (image pixels) and how it is constrained.
+#[derive(Clone, Copy)]
+pub struct CropState {
+    pub rect: Rect,
+    pub aspect: Aspect,
+    pub portrait: bool,
+}
+
+impl CropState {
+    pub fn ratio(&self, bounds: (f32, f32)) -> Option<f32> {
+        self.aspect.ratio(self.portrait, bounds)
+    }
+}
+
+pub fn to_f32(p: Point<Pixels>) -> (f32, f32) {
+    (f32::from(p.x), f32::from(p.y))
+}
+
+/// A crop rectangle in image pixels, placed over the image's on-screen rect.
+pub fn crop_to_screen(rect: Rect, image: Bounds<Pixels>, bounds: (f32, f32)) -> Rect {
+    let scale = f32::from(image.size.width) / bounds.0.max(1.);
+    Rect::new(
+        f32::from(image.origin.x) + rect.x * scale,
+        f32::from(image.origin.y) + rect.y * scale,
+        rect.w * scale,
+        rect.h * scale,
+    )
+}
+
+/// A screen point in image pixels, clamped to the image.
+pub fn screen_to_image(point: Point<Pixels>, image: Bounds<Pixels>, bounds: (f32, f32)) -> (f32, f32) {
+    let scale = bounds.0 / f32::from(image.size.width).max(1.);
+    let x = (f32::from(point.x - image.origin.x) * scale).clamp(0., bounds.0);
+    let y = (f32::from(point.y - image.origin.y) * scale).clamp(0., bounds.1);
+    (x, y)
+}
+
+impl Viewer {
+    pub(crate) fn image_bounds(&self) -> (f32, f32) {
+        self.doc.as_ref().map(|d| d.picture.size()).map(|(w, h)| (w as f32, h as f32)).unwrap_or((1., 1.))
+    }
+
+    pub(crate) fn toggle_crop(&mut self, cx: &mut Context<Self>) {
+        if self.crop.is_some() {
+            self.cancel_crop(cx);
+            return;
+        }
+        if !self.ready() || self.busy() {
+            return;
+        }
+        let bounds = self.image_bounds();
+        self.crop = Some(CropState { rect: Rect::full(bounds), aspect: Aspect::Free, portrait: bounds.1 > bounds.0 });
+        self.crop_hover = None;
+        self.zoom = None;
+        self.pan = (0., 0.);
+        cx.notify();
+    }
+
+    /// Leaves crop mode without cropping.
+    pub(crate) fn cancel_crop(&mut self, cx: &mut Context<Self>) {
+        self.crop = None;
+        self.drag = None;
+        cx.notify();
+    }
+
+    pub(crate) fn set_crop_rect(&mut self, rect: Rect, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop.as_mut() {
+            if crop.rect != rect {
+                crop.rect = rect;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn set_aspect(&mut self, aspect: Aspect, portrait: bool, cx: &mut Context<Self>) {
+        let bounds = self.image_bounds();
+        let Some(crop) = self.crop.as_mut() else { return };
+        crop.aspect = aspect;
+        crop.portrait = portrait;
+        if let Some(ratio) = crop.ratio(bounds) {
+            crop.rect = crop::fit(ratio, crop.rect, bounds);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cycle_aspect(&mut self, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop {
+            self.set_aspect(crop.aspect.next(), crop.portrait, cx);
+        }
+    }
+
+    pub(crate) fn swap_aspect(&mut self, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop {
+            self.set_aspect(crop.aspect, !crop.portrait, cx);
+        }
+    }
+
+    pub(crate) fn apply_crop(&mut self, cx: &mut Context<Self>) {
+        let Some(crop) = self.crop else { return };
+        if self.busy() {
+            return;
+        }
+        let Some(size) = self.doc.as_ref().map(|d| d.picture.size()) else { return };
+        let (x, y, w, h) = crop.rect.pixels(size);
+        self.crop = None;
+        self.drag = None;
+        if (x, y, w, h) != (0, 0, size.0, size.1) {
+            self.zoom = None;
+            self.queue(Job::Apply(Edit::Crop { x, y, w, h }), cx);
+        }
+        cx.notify();
+    }
+}

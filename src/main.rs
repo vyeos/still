@@ -1,9 +1,9 @@
 //! Glint: a minimal, fast image viewer.
 //!
-//! - [`viewer`]: the GPUI view (title bar, stage, controls, crop overlay, shortcuts)
-//! - [`document`]: decoding, display textures, edits and saving
+//! - [`viewer`]: what is open and how it is shown (files, edits, crop, zoom, pointer)
+//! - [`ui`]: drawing the window, one file per region, plus shared widgets
+//! - [`document`]: decoding, display textures, edits and saving (no UI)
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
-//! - [`ui`]: small shared building blocks (buttons, labels, tooltips)
 //! - [`theme`]: colors and fonts
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
 //! - [`assets`]: embedded icons and fonts

@@ -1,0 +1,113 @@
+//! Clicks, drags and the wheel: panning, zooming at the pointer, and moving or
+//! redrawing the crop rectangle.
+
+use std::time::Duration;
+
+use gpui::*;
+
+use super::crop_mode::{HANDLE_REACH, crop_to_screen, screen_to_image, to_f32};
+use super::zoom::WHEEL_ZOOM;
+use super::{Drag, Viewer};
+use crate::crop::{self, Handle};
+
+impl Viewer {
+    pub(crate) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = self.layout_now(window) else { return };
+        if let Some(crop) = self.crop {
+            let bounds = self.image_bounds();
+            let screen = crop_to_screen(crop.rect, now.rect, bounds);
+            let handle = crop::hit(screen, to_f32(event.position), HANDLE_REACH);
+            if event.click_count == 2 && handle == Some(Handle::Move) {
+                self.apply_crop(cx);
+                return;
+            }
+            self.drag = Some(match handle {
+                Some(handle) => Drag::Crop { handle, start: crop.rect, from: event.position },
+                None => Drag::CropNew { anchor: screen_to_image(event.position, now.rect, bounds) },
+            });
+            cx.notify();
+            return;
+        }
+        if event.click_count == 2 {
+            self.toggle_actual_size(Some(event.position), window, cx);
+            return;
+        }
+        if now.pannable {
+            self.drag = Some(Drag::Pan { from: event.position, start: now.pan });
+            cx.notify();
+        }
+    }
+
+    /// The middle button pans in every mode.
+    pub(crate) fn middle_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(now) = self.layout_now(window).filter(|l| l.pannable) {
+            self.drag = Some(Drag::Pan { from: event.position, start: now.pan });
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.drag {
+            Some(Drag::Pan { from, start }) => {
+                let delta = event.position - from;
+                self.pan = (start.0 + f32::from(delta.x), start.1 + f32::from(delta.y));
+                if let Some(now) = self.layout_now(window) {
+                    self.pan = now.pan;
+                }
+                cx.notify();
+            }
+            Some(Drag::Crop { handle, start, from }) => {
+                let (Some(now), Some(crop)) = (self.layout_now(window), self.crop) else { return };
+                let bounds = self.image_bounds();
+                // Screen pixels to image pixels.
+                let per_px = bounds.0 / f32::from(now.rect.size.width).max(1.);
+                let delta = event.position - from;
+                let delta = (f32::from(delta.x) * per_px, f32::from(delta.y) * per_px);
+                let rect = crop::drag(start, handle, delta, crop.ratio(bounds), bounds);
+                self.set_crop_rect(rect, cx);
+            }
+            Some(Drag::CropNew { anchor }) => {
+                let (Some(now), Some(crop)) = (self.layout_now(window), self.crop) else { return };
+                let bounds = self.image_bounds();
+                let to = screen_to_image(event.position, now.rect, bounds);
+                // Ignore the first pixels of travel so a click doesn't collapse the crop.
+                let reach = 4. * bounds.0 / f32::from(now.rect.size.width).max(1.);
+                if (to.0 - anchor.0).abs() < reach && (to.1 - anchor.1).abs() < reach {
+                    return;
+                }
+                self.set_crop_rect(crop::from_corners(anchor, to, crop.ratio(bounds), bounds), cx);
+            }
+            None => {
+                if let (Some(crop), Some(now)) = (self.crop, self.layout_now(window)) {
+                    let screen = crop_to_screen(crop.rect, now.rect, self.image_bounds());
+                    let hover = crop::hit(screen, to_f32(event.position), HANDLE_REACH);
+                    if hover != self.crop_hover {
+                        self.crop_hover = hover;
+                        cx.notify();
+                    }
+                }
+            }
+        }
+        if self.fullscreen && (!self.chrome_visible || self.last_poke.elapsed() > Duration::from_millis(250)) {
+            self.reveal_chrome(cx);
+        }
+    }
+
+    pub(crate) fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn scrolled(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let notches = match event.delta {
+            ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / 60.,
+        };
+        if notches.abs() < 0.01 {
+            return;
+        }
+        let Some(now) = self.layout_now(window) else { return };
+        self.zoom_to(Some(now.zoom * WHEEL_ZOOM.powf(notches)), Some(event.position), window, cx);
+    }
+}

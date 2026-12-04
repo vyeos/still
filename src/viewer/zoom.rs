@@ -1,0 +1,134 @@
+//! Where the image sits on the stage, zoom stops, and zooming around a point
+//! so the pixel under the pointer stays put.
+
+use gpui::*;
+
+use super::Viewer;
+use super::crop_mode::CROP_INSET;
+
+/// Zoom stops for the keyboard and buttons, in device pixels per image pixel.
+/// "Fit" is added to these at run time.
+const ZOOM_STEPS: [f32; 18] =
+    [0.05, 0.1, 0.125, 0.25, 1. / 3., 0.5, 2. / 3., 1., 1.5, 2., 3., 4., 6., 8., 12., 16., 24., 32.];
+const MAX_ZOOM: f32 = 32.;
+/// Zoom per mouse-wheel notch.
+pub const WHEEL_ZOOM: f32 = 1.2;
+
+/// Where the image sits on screen for a given stage and zoom.
+#[derive(Clone, Copy)]
+pub struct Layout {
+    pub rect: Bounds<Pixels>,
+    /// Device pixels per image pixel.
+    pub zoom: f32,
+    pub fit: f32,
+    /// The pan, limited so a zoomed image always covers the stage.
+    pub pan: (f32, f32),
+    /// Whether the image is larger than the stage and can be dragged.
+    pub pannable: bool,
+}
+
+/// `inset` keeps a margin around a fitted image.
+pub fn layout(
+    stage: Bounds<Pixels>,
+    image: (u32, u32),
+    zoom: Option<f32>,
+    pan: (f32, f32),
+    scale: f32,
+    inset: f32,
+) -> Layout {
+    let (iw, ih) = (image.0.max(1) as f32, image.1.max(1) as f32);
+    let (sw, sh) = (f32::from(stage.size.width).max(1.), f32::from(stage.size.height).max(1.));
+    let (fw, fh) = ((sw - 2. * inset).max(1.), (sh - 2. * inset).max(1.));
+    // Fit never enlarges: a small image shows at its actual size.
+    let fit = (fw * scale / iw).min(fh * scale / ih).min(1.);
+    let zoom = zoom.unwrap_or(fit);
+    let (w, h) = (iw * zoom / scale, ih * zoom / scale);
+    let (max_x, max_y) = (((w - sw) / 2.).max(0.), ((h - sh) / 2.).max(0.));
+    let pan = (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y));
+    let cx = f32::from(stage.origin.x) + sw / 2. + pan.0;
+    let cy = f32::from(stage.origin.y) + sh / 2. + pan.1;
+    Layout {
+        rect: Bounds::new(point(px(cx - w / 2.), px(cy - h / 2.)), size(px(w), px(h))),
+        zoom,
+        fit,
+        pan,
+        pannable: max_x > 0.5 || max_y > 0.5,
+    }
+}
+
+/// "12.5%", "100%".
+pub fn format_zoom(zoom: f32) -> String {
+    let percent = zoom * 100.;
+    if percent < 10. { format!("{percent:.1}%") } else { format!("{}%", percent.round()) }
+}
+
+impl Viewer {
+    /// Margin around a fitted image: crop mode keeps room for the handles.
+    pub(crate) fn inset(&self) -> f32 {
+        if self.crop.is_some() { CROP_INSET } else { 0. }
+    }
+
+    pub(crate) fn layout_now(&self, window: &Window) -> Option<Layout> {
+        let doc = self.doc.as_ref()?;
+        Some(layout(self.stage.get(), doc.picture.size(), self.zoom, self.pan, window.scale_factor(), self.inset()))
+    }
+
+    /// Zooms to `zoom` (`None` = fit), keeping the image point under `anchor` still.
+    pub(crate) fn zoom_to(
+        &mut self,
+        zoom: Option<f32>,
+        anchor: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(before) = self.layout_now(window) else { return };
+        let min = before.fit.min(ZOOM_STEPS[0]);
+        let target = zoom.map(|z| z.clamp(min, MAX_ZOOM));
+        // Within a hair of "fit" is fit, so the view follows the window again.
+        let target = target.filter(|z| (z / before.fit - 1.).abs() > 0.02);
+        let new_zoom = target.unwrap_or(before.fit);
+
+        let stage = self.stage.get();
+        let center = stage.center();
+        let anchor = anchor.unwrap_or(center);
+        let image_center = before.rect.center();
+        let ratio = new_zoom / before.zoom;
+        let (ax, ay) = (f32::from(anchor.x), f32::from(anchor.y));
+        let new_cx = ax - (ax - f32::from(image_center.x)) * ratio;
+        let new_cy = ay - (ay - f32::from(image_center.y)) * ratio;
+        self.zoom = target;
+        self.pan = (new_cx - f32::from(center.x), new_cy - f32::from(center.y));
+        if let Some(after) = self.layout_now(window) {
+            self.pan = after.pan;
+        }
+        cx.notify();
+    }
+
+    /// Moves to the next zoom stop in `direction`, counting "fit" as a stop.
+    pub(crate) fn step_zoom(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = self.layout_now(window) else { return };
+        let stops = ZOOM_STEPS.iter().copied().chain([now.fit]);
+        let next = if direction > 0 {
+            stops.filter(|z| *z > now.zoom * 1.001).fold(None, |best: Option<f32>, z| Some(best.map_or(z, |b| b.min(z))))
+        } else {
+            stops.filter(|z| *z < now.zoom / 1.001).fold(None, |best: Option<f32>, z| Some(best.map_or(z, |b| b.max(z))))
+        };
+        if let Some(next) = next {
+            self.zoom_to(Some(next), None, window, cx);
+        }
+    }
+
+    pub(crate) fn toggle_actual_size(
+        &mut self,
+        anchor: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(now) = self.layout_now(window) else { return };
+        if (now.zoom - 1.).abs() < 0.001 && (now.fit - 1.).abs() > 0.001 {
+            self.zoom_to(None, anchor, window, cx);
+        } else {
+            self.zoom_to(Some(1.), anchor, window, cx);
+        }
+    }
+}
