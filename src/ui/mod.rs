@@ -120,7 +120,7 @@ impl Viewer {
             }
         }
 
-        let title = if self.title.is_empty() { SharedString::from("Glint") } else { self.title.clone() };
+        let title = if self.title.is_empty() { SharedString::from("Still") } else { self.title.clone() };
         if title != self.window_title {
             window.set_window_title(&title);
             self.window_title = title;

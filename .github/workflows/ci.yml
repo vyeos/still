@@ -1,4 +1,4 @@
-# Builds and tests Glint on every system on each push and pull request, so a
+# Builds and tests Still on every system on each push and pull request, so a
 # change that breaks one platform's backend shows up before a release.
 
 name: CI

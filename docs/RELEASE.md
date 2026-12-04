@@ -1,8 +1,8 @@
 # Releasing
 
-How Glint is built, packaged and published, written so another desktop app
-can copy the same setup. In the examples, replace `glint`/`Glint` with the
-app's name and `vyeos/glint` with its repository.
+How Still is built, packaged and published, written so another desktop app
+can copy the same setup. In the examples, replace `still`/`Still` with the
+app's name and `vyeos/still` with its repository.
 
 ## The idea
 

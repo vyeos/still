@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Glint: a picture frame drawn as crop corners, with a four-point glint
+  <!-- Still: a picture frame drawn as crop corners, with a four-point sparkle
        catching the light at its upper right. -->
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
@@ -26,7 +26,7 @@
   <!-- Horizon line inside the frame. -->
   <path d="M84 172l28-28 18 18 14-14 28 28" fill="none" stroke="#6b7280" stroke-width="7" stroke-linecap="square" stroke-linejoin="miter"/>
 
-  <!-- The glint. -->
+  <!-- The sparkle. -->
   <path fill="url(#star)" d="M170 30C173.5 64 190 80.5 224 84C190 87.5 173.5 104 170 138C166.5 104 150 87.5 116 84C150 80.5 166.5 64 170 30Z"/>
   <circle cx="170" cy="84" r="9" fill="#eaf8fd"/>
 </svg>

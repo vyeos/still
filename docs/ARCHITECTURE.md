@@ -1,17 +1,17 @@
 # Architecture
 
-How Glint is put together, and what keeps it fast. Glint has two siblings
-built on the same GPUI base: [Quire](https://github.com/vyeos/quire), the PDF
-reader, and [Ember](https://github.com/vyeos/ember), the video player. All
+How Still is put together, and what keeps it fast. Still has two siblings
+built on the same GPUI base: [Leaf](https://github.com/vyeos/leaf), the PDF
+reader, and [Reel](https://github.com/vyeos/reel), the video player. All
 three face the same problem (get pixels from a file onto the screen without
 the window ever stalling) and solve it differently because their content is
-different. This document says what Glint does, and where it borrowed from or
+different. This document says what Still does, and where it borrowed from or
 differs from the other two. The look is in [DESIGN.md](DESIGN.md); building
 and shipping are in [RELEASE.md](RELEASE.md).
 
 ## The three apps at a glance
 
-|                     | Glint (images)                          | Quire (PDFs)                                   | Ember (video)                                    |
+|                     | Still (images)                          | Leaf (PDFs)                                   | Reel (video)                                    |
 |---------------------|-----------------------------------------|------------------------------------------------|--------------------------------------------------|
 | Decoder             | `image` crate, pure Rust                | PDFium (a C++ library loaded at run time)      | The OS: Media Foundation, AVFoundation, GStreamer |
 | Where decoding runs | GPUI's background executor, plus rayon  | One dedicated worker thread (PDFium isn't thread-safe) | The backend's own thread (main thread on macOS) |
@@ -48,10 +48,10 @@ src/
   assets.rs       icons and fonts compiled into the binary
 ```
 
-The split follows Quire: behaviour in `viewer/`, drawing in `ui/`, and the
-decoder behind a module with no UI in it (Quire's `pdf/`, Glint's
-`document.rs`). Ember still has its whole view in one 1,700-line file, which is
-where Glint was before the split.
+The split follows Leaf: behaviour in `viewer/`, drawing in `ui/`, and the
+decoder behind a module with no UI in it (Leaf's `pdf/`, Still's
+`document.rs`). Reel still has its whole view in one 1,700-line file, which is
+where Still was before the split.
 
 To add a feature, put its state on `Viewer` in `viewer/mod.rs`, its behaviour
 in the `viewer/` file for its concern (or a new one), and its drawing in the
@@ -85,26 +85,26 @@ read them; only `viewer/` changes them.
 5. **Free.** A texture that is replaced goes on `retired` and is dropped from
    GPU memory at the start of the next render, once it is out of the scene.
 
-**Quire** does it differently because a PDF page is vector and a document
+**Leaf** does it differently because a PDF page is vector and a document
 can have thousands of pages. It renders on demand: the visible pages (plus two
 either side) at a fixed set of zoom levels (`ZOOM_BUCKETS`), on one worker
 thread that takes the newest list of wanted pages and drops results for an
 old document or zoom. Up to 48 rendered pages are cached, and while a sharper
 render is on its way the nearest cached one (or the thumbnail) is shown
 scaled, so pages never flash blank. Precomputing every zoom would be wasteful
-there; for a single image it is cheap, which is why Glint builds all its
+there; for a single image it is cheap, which is why Still builds all its
 levels up front and never re-renders on zoom.
 
-**Ember** gets frames continuously, so only the newest matters. Its backends
+**Reel** gets frames continuously, so only the newest matters. Its backends
 decode in hardware where they can, scale and turn each frame to the size it
 is shown at, and leave it in a one-slot mailbox. The UI is woken through a
 channel of capacity one, so a burst of frames costs one render, not many.
-Glint's texture chain plays the role Ember's scaling does: what reaches the
+Still's texture chain plays the role Reel's scaling does: what reaches the
 GPU is never much bigger than what is on screen.
 
 ## Stepping through a folder
 
-Left and Right should feel instant, so Glint decodes ahead
+Left and Right should feel instant, so Still decodes ahead
 (`viewer/files.rs`):
 
 - Once an image is shown, its neighbours are decoded in the background: the
@@ -124,8 +124,8 @@ Left and Right should feel instant, so Glint decodes ahead
   After a save through a lossy format the shown pixels differ from the file,
   so that copy is never kept.
 
-Quire's equivalent is the buffer of two pages either side of the visible ones
-and the thumbnails for the visible part of the sidebar. Ember has no
+Leaf's equivalent is the buffer of two pages either side of the visible ones
+and the thumbnails for the visible part of the sidebar. Reel has no
 equivalent: a video plays forward on its own.
 
 ## Edits
@@ -133,7 +133,7 @@ equivalent: a video plays forward on its own.
 Rotate, crop and undo run one at a time on the background executor, each
 starting from the result of the one before (`viewer/edits.rs`). A generation
 counter (`load_gen`) drops results that land after another file was opened,
-the same idea as Quire's `render_generation`.
+the same idea as Leaf's `render_generation`.
 
 - **Rotate** turns the image and its existing textures together, by output
   rows across cores. A quarter turn is exact, so this gives the same pixels as
@@ -154,17 +154,17 @@ is the original and the history starts again.
   texture building and saving all run elsewhere. The UI thread only swaps in
   finished results.
 - **Hand GPUI what it uploads.** BGRA with straight alpha, built once, off the
-  UI thread. Ember's backends deliver it directly; Quire renders it from
-  PDFium; Glint converts once while building the levels.
-- **Stale work is dropped, not waited for.** Generation counters (Glint's
-  `load_gen`, Quire's `render_generation`), and tasks cancelled by dropping
+  UI thread. Reel's backends deliver it directly; Leaf renders it from
+  PDFium; Still converts once while building the levels.
+- **Stale work is dropped, not waited for.** Generation counters (Still's
+  `load_gen`, Leaf's `render_generation`), and tasks cancelled by dropping
   them.
 - **Replaced textures are freed explicitly** with `drop_image` on the next
-  render, through a `retired` list (Glint, Ember) or on cache eviction (Quire).
-- **Wake-ups are coalesced.** Ember's capacity-one channel, Quire's
+  render, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
+- **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
-- **Memory has a stated bound.** Glint: two neighbours and two crop pictures.
-  Quire: 48 pages. Ember: one frame.
+- **Memory has a stated bound.** Still: two neighbours and two crop pictures.
+  Leaf: 48 pages. Reel: one frame.
 - **Release builds are tuned.** All three use `opt-level = 3`, thin LTO,
   one codegen unit, `panic = "abort"` and stripped symbols, and build
   dependencies at `opt-level = 2` even in debug so decoding isn't painfully
@@ -174,8 +174,8 @@ is the original and the history starts again.
 
 - **First paint sooner for very large files.** Show the level nearest the
   window as soon as it exists, and finish the rest of the chain after.
-- **Remembered state.** Quire's `settings.rs` (a small text file, debounced
+- **Remembered state.** Leaf's `settings.rs` (a small text file, debounced
   writes, no extra dependencies) would carry over directly for the last
   folder, window size or JPEG quality.
-- **Ember's layout.** Its `player.rs` would split along the same lines as
-  Glint's `viewer/` and `ui/`.
+- **Reel's layout.** Its `player.rs` would split along the same lines as
+  Still's `viewer/` and `ui/`.

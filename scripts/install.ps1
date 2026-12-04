@@ -1,14 +1,14 @@
-# Installs (or updates) Glint for the current user by downloading the latest
+# Installs (or updates) Still for the current user by downloading the latest
 # release's installer and running it silently.
 #
-#   irm https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/vyeos/still/main/scripts/install.ps1 | iex
 #
-# To uninstall (same as Settings > Apps > Glint > Uninstall):
+# To uninstall (same as Settings > Apps > Still > Uninstall):
 #
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.ps1))) -Uninstall
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/vyeos/still/main/scripts/install.ps1))) -Uninstall
 #
-# The installer puts Glint in %LOCALAPPDATA%\Programs\Glint and adds a Start
-# menu entry, Glint under "Open with" for images, `glint` on PATH and
+# The installer puts Still in %LOCALAPPDATA%\Programs\Still and adds a Start
+# menu entry, Still under "Open with" for images, `still` on PATH and
 # an entry in Settings > Apps. Nothing here needs administrator rights.
 
 param(
@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # Invoke-WebRequest is far slower with the progress bar
 
-$repo = "vyeos/glint"
+$repo = "vyeos/still"
 $uninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\{CAB23E80-E27F-4BBA-A717-12FDA49E9636}_is1"
 
 function Get-UninstallEntry {
@@ -31,10 +31,10 @@ function Get-UninstallEntry {
 }
 
 if ($Uninstall) {
-    Get-Process glint -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process still -ErrorAction SilentlyContinue | Stop-Process -Force
     $entry = Get-UninstallEntry
     if (-not $entry) {
-        Write-Host "Glint is not installed."
+        Write-Host "Still is not installed."
         return
     }
     $uninstaller = $entry.UninstallString.Trim('"')
@@ -42,31 +42,31 @@ if ($Uninstall) {
     # The uninstaller hands over to a copy of itself and returns early; wait
     # for that copy to finish.
     for ($i = 0; $i -lt 60 -and (Get-UninstallEntry); $i++) { Start-Sleep 1 }
-    if (Get-UninstallEntry) { throw "Glint's uninstaller did not finish. Try Settings > Apps > Glint > Uninstall." }
-    Write-Host "Glint is uninstalled."
+    if (Get-UninstallEntry) { throw "Still's uninstaller did not finish. Try Settings > Apps > Still > Uninstall." }
+    Write-Host "Still is uninstalled."
     return
 }
 
 if ($env:PROCESSOR_ARCHITECTURE -ne "AMD64") {
-    throw "Glint's Windows installer is for x64 PCs only. On this PC, build it from source (see the README)."
+    throw "Still's Windows installer is for x64 PCs only. On this PC, build it from source (see the README)."
 }
 
-$temp = Join-Path ([IO.Path]::GetTempPath()) "glint-install-$([guid]::NewGuid())"
+$temp = Join-Path ([IO.Path]::GetTempPath()) "still-install-$([guid]::NewGuid())"
 New-Item -ItemType Directory $temp | Out-Null
 try {
     if (-not $Installer) {
-        $Installer = "$temp\glint-windows-x64-setup.exe"
-        Write-Host "Downloading Glint..."
-        Invoke-WebRequest "https://github.com/$repo/releases/latest/download/glint-windows-x64-setup.exe" -OutFile $Installer -UseBasicParsing
+        $Installer = "$temp\still-windows-x64-setup.exe"
+        Write-Host "Downloading Still..."
+        Invoke-WebRequest "https://github.com/$repo/releases/latest/download/still-windows-x64-setup.exe" -OutFile $Installer -UseBasicParsing
     }
 
-    Write-Host "Installing Glint..."
+    Write-Host "Installing Still..."
     $setup = Start-Process $Installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/CLOSEAPPLICATIONS" -Wait -PassThru
-    if ($setup.ExitCode -ne 0) { throw "The Glint installer failed (exit code $($setup.ExitCode))." }
+    if ($setup.ExitCode -ne 0) { throw "The Still installer failed (exit code $($setup.ExitCode))." }
 
     Write-Host ""
-    Write-Host "Glint is installed. Open it from the Start menu, or run 'glint' in a new terminal."
-    Write-Host "To make it the default viewer: Settings > Apps > Default apps > Glint, or right-click an image > Open with > Choose another app > Glint > Always."
+    Write-Host "Still is installed. Open it from the Start menu, or run 'still' in a new terminal."
+    Write-Host "To make it the default viewer: Settings > Apps > Default apps > Still, or right-click an image > Open with > Choose another app > Still > Always."
 }
 finally {
     Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,4 +1,4 @@
-//! Glint: a minimal, fast image viewer.
+//! Still: a minimal, fast image viewer.
 //!
 //! - [`viewer`]: what is open and how it is shown (files, edits, crop, zoom, pointer)
 //! - [`ui`]: drawing the window, one file per region, plus shared widgets
@@ -34,7 +34,7 @@ fn main() {
 
     let app = Application::new().with_assets(Assets);
 
-    // On macOS, "Open with Glint" and double-clicking an image arrive as an
+    // On macOS, "Open with Still" and double-clicking an image arrive as an
     // event, not as an argument. Queue them until the window is there.
     let (open_tx, open_rx) = flume::unbounded::<Vec<String>>();
     app.on_open_urls(move |urls| {
@@ -45,7 +45,7 @@ fn main() {
         if let Err(err) =
             cx.text_system().add_fonts(assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect())
         {
-            eprintln!("glint: could not load the bundled fonts: {err}");
+            eprintln!("still: could not load the bundled fonts: {err}");
         }
         viewer::bind_keys(cx);
         platform::init(cx);
@@ -61,7 +61,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Glint".into()),
+                title: Some("Still".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(13.), px(13.))),
             }),

@@ -1,13 +1,18 @@
-# nfpm config for Glint's Linux packages (glint-linux-x64.deb and .rpm).
-# The release workflow runs it from the repository root after building Glint:
+# nfpm config for Still's Linux packages (still-linux-x64.deb and .rpm).
+# The release workflow runs it from the repository root after building Still:
 #
-#   VERSION=0.1.0 nfpm package -f installer/linux/nfpm.yaml -p deb -t glint-linux-x64.deb
+#   VERSION=0.1.0 nfpm package -f installer/linux/nfpm.yaml -p deb -t still-linux-x64.deb
 #
 # Installs to /usr: the app menu entry and icon, "Open With" for images, and
-# `glint` on PATH. Remove with the package manager
-# (sudo apt remove glint).
+# `still` on PATH. Remove with the package manager
+# (sudo apt remove still).
 
-name: glint
+name: still
+# Renamed from glint: installing still removes the old package.
+replaces:
+  - glint
+conflicts:
+  - glint
 arch: amd64
 platform: linux
 version: ${VERSION}
@@ -18,31 +23,31 @@ priority: optional
 maintainer: vyeos
 description: |
   A minimal, fast image viewer.
-  Glint shows PNG, JPEG, GIF, WebP, BMP, TIFF and ICO images and draws its
+  Still shows PNG, JPEG, GIF, WebP, BMP, TIFF and ICO images and draws its
   interface with GPUI: zoom and pan, rotate, crop (freeform or a fixed aspect
   ratio), the image's dimensions, and keyboard shortcuts for everything.
-homepage: https://github.com/vyeos/glint
+homepage: https://github.com/vyeos/still
 license: MIT
 
 contents:
-  - src: target/release/glint
-    dst: /usr/bin/glint
+  - src: target/release/still
+    dst: /usr/bin/still
     file_info:
       mode: 0755
-  - src: assets/linux/glint.desktop
-    dst: /usr/share/applications/glint.desktop
+  - src: assets/linux/still.desktop
+    dst: /usr/share/applications/still.desktop
     file_info:
       mode: 0644
   - src: assets/brand/logo.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/glint.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/still.svg
     file_info:
       mode: 0644
   - src: assets/brand/icon-512.png
-    dst: /usr/share/icons/hicolor/512x512/apps/glint.png
+    dst: /usr/share/icons/hicolor/512x512/apps/still.png
     file_info:
       mode: 0644
 
-# Glint decodes images itself. These are GPUI's run-time libraries.
+# Still decodes images itself. These are GPUI's run-time libraries.
 overrides:
   deb:
     depends:

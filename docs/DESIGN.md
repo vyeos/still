@@ -1,9 +1,9 @@
 # Design
 
-How Glint looks and why. Glint follows the same design guide as
-[Ember](https://github.com/vyeos/ember/blob/main/docs/DESIGN.md), the video
+How Still looks and why. Still follows the same design guide as
+[Reel](https://github.com/vyeos/reel/blob/main/docs/DESIGN.md), the video
 player, and changes only the parts marked as per-app: the accent and the
-brand mark. This copy describes the rules as Glint uses them.
+brand mark. This copy describes the rules as Still uses them.
 
 ## Principles
 
@@ -59,7 +59,7 @@ Drawn for the app in a hairline style, in `assets/icons`.
 ## Color
 
 Cool charcoal surfaces with one cool accent, a clear cyan. The neutrals are
-shared with Ember.
+shared with Reel.
 
 | Token | Hex | Use |
 | --- | --- | --- |

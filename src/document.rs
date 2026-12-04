@@ -13,7 +13,7 @@ use image::imageops::{self, FilterType};
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Pixel, RgbaImage};
 use rayon::prelude::*;
 
-/// File extensions Glint opens, and lists when stepping through a folder.
+/// File extensions Still opens, and lists when stepping through a folder.
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "tif", "tiff", "ico"];
 
 /// Longest side of the full-size display texture. GPU atlases top out at 16384 px,
@@ -182,7 +182,7 @@ pub fn decode(path: &Path) -> Result<Decoded> {
     reader.no_limits();
     let format = reader.format();
     if format.is_none() {
-        bail!("This isn't an image format Glint knows.");
+        bail!("This isn't an image format Still knows.");
     }
     let mut decoder = reader.into_decoder().map_err(describe)?;
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
@@ -193,7 +193,7 @@ pub fn decode(path: &Path) -> Result<Decoded> {
 
 fn describe(err: image::ImageError) -> anyhow::Error {
     let (lead, detail) = match &err {
-        image::ImageError::Unsupported(e) => ("Glint can't decode this file", e.to_string()),
+        image::ImageError::Unsupported(e) => ("Still can't decode this file", e.to_string()),
         image::ImageError::Decoding(e) => ("The file looks damaged", e.to_string()),
         image::ImageError::IoError(e) => ("The file can't be read", e.to_string()),
         other => return anyhow!("{other}"),
@@ -231,7 +231,7 @@ pub fn save(image: &DynamicImage, path: &Path) -> Result<u64> {
             };
             image.save_with_format(path, format)?;
         }
-        other => bail!("Glint can't save {} files.", format_name(other)),
+        other => bail!("Still can't save {} files.", format_name(other)),
     }
     Ok(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
 }

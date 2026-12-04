@@ -1,10 +1,10 @@
 [package]
-name = "glint"
-version = "0.1.0"
+name = "still"
+version = "0.2.0"
 edition = "2024"
-description = "Glint: a minimal, fast image viewer"
+description = "Still: a minimal, fast image viewer"
 license = "MIT"
-repository = "https://github.com/vyeos/glint"
+repository = "https://github.com/vyeos/still"
 
 [dependencies]
 anyhow = "1"

@@ -8,7 +8,7 @@ use gpui::{prelude::*, *};
 use crate::theme::{self, MONO_FONT, UI_FONT};
 
 pub fn brand_mark() -> impl IntoElement {
-    svg().flex_none().path("icons/glint.svg").size(px(15.)).text_color(theme::accent())
+    svg().flex_none().path("icons/still.svg").size(px(15.)).text_color(theme::accent())
 }
 
 /// Small label in tracked capitals. GPUI has no letter spacing, so each letter is its own box.

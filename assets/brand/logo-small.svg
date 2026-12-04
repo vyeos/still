@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- The Glint mark simplified for 16-32 px: tile and glint. -->
+  <!-- The Still mark simplified for 16-32 px: tile and still. -->
   <rect x="0" y="0" width="256" height="256" rx="60" fill="#1b1e24"/>
   <path fill="#55b4d4" d="M128 26C134 92 164 122 230 128C164 134 134 164 128 230C122 164 92 134 26 128C92 122 122 92 128 26Z"/>
   <circle cx="128" cy="128" r="14" fill="#dff4fb"/>

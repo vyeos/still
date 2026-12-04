@@ -2,25 +2,25 @@
 //! the app id, the macOS menu bar and Dock icon, and "Open with" events.
 //!
 //! Windows takes its icon from the executable (see `build.rs`). Linux desktops
-//! match the window's app id, `glint`, to the installed `glint.desktop` file.
+//! match the window's app id, `still`, to the installed `still.desktop` file.
 
 use gpui::{App, KeyBinding, Menu, MenuItem, SystemMenuType};
 
 use crate::viewer::Quit;
 
 /// The window's app id on Linux. It must match the name of the `.desktop` file.
-pub const APP_ID: &str = "glint";
+pub const APP_ID: &str = "still";
 
 /// Sets up the macOS menu bar and Dock icon; nothing to do elsewhere.
 pub fn init(cx: &mut App) {
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus(vec![Menu {
-            name: "Glint".into(),
+            name: "Still".into(),
             items: vec![
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Quit Glint", Quit),
+                MenuItem::action("Quit Still", Quit),
             ],
         }]);
     }

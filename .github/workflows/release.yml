@@ -1,4 +1,4 @@
-# Builds Glint's installers for Windows, Linux and macOS and publishes them as
+# Builds Still's installers for Windows, Linux and macOS and publishes them as
 # a GitHub release. Runs when a version tag is pushed (git tag v0.1.0 && git
 # push origin v0.1.0), or by hand from the Actions tab, which builds and tests
 # everything and keeps the files as workflow artifacts without publishing.
@@ -6,11 +6,11 @@
 # Release files (scripts/install.ps1, scripts/install.sh and the README link to
 # these names, so keep them in step):
 #
-#   glint-windows-x64-setup.exe  installer: Start menu, Open with, PATH, uninstall
-#   glint-windows-x64.zip        portable: unzip and run glint.exe
-#   glint-linux-x64.deb / .rpm   packages for Debian/Ubuntu and Fedora/openSUSE
-#   glint-linux-x64.tar.gz       any distribution, used by install.sh
-#   glint-macos.dmg              Glint.app, universal (Apple Silicon and Intel)
+#   still-windows-x64-setup.exe  installer: Start menu, Open with, PATH, uninstall
+#   still-windows-x64.zip        portable: unzip and run still.exe
+#   still-linux-x64.deb / .rpm   packages for Debian/Ubuntu and Fedora/openSUSE
+#   still-linux-x64.tar.gz       any distribution, used by install.sh
+#   still-macos.dmg              Still.app, universal (Apple Silicon and Intel)
 #
 # Every job installs what it built on the runner, checks it, and uninstalls it.
 
@@ -42,9 +42,9 @@ jobs:
       - name: Portable zip
         shell: pwsh
         run: |
-          New-Item -ItemType Directory dist\glint | Out-Null
-          Copy-Item target\release\glint.exe dist\glint\
-          Compress-Archive -Path dist\glint\* -DestinationPath dist\glint-windows-x64.zip
+          New-Item -ItemType Directory dist\still | Out-Null
+          Copy-Item target\release\still.exe dist\still\
+          Compress-Archive -Path dist\still\* -DestinationPath dist\still-windows-x64.zip
 
       - name: Installer
         shell: pwsh
@@ -55,37 +55,37 @@ jobs:
           Start-Process ".\$inno" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/ALLUSERS" -Wait
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-          $icon = (Get-ChildItem target\release\build -Recurse -Filter glint.ico | Select-Object -First 1).FullName
-          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\dist\glint" "/DIconFile=$icon" "/DOutputDir=$PWD\dist" installer\windows\glint.iss
+          $icon = (Get-ChildItem target\release\build -Recurse -Filter still.ico | Select-Object -First 1).FullName
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\dist\still" "/DIconFile=$icon" "/DOutputDir=$PWD\dist" installer\windows\still.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
       - name: Test install and uninstall
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          ./scripts/install.ps1 -Installer dist\glint-windows-x64-setup.exe
-          $dir = "$env:LOCALAPPDATA\Programs\Glint"
-          foreach ($f in "$dir\glint.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Glint.lnk") {
+          ./scripts/install.ps1 -Installer dist\still-windows-x64-setup.exe
+          $dir = "$env:LOCALAPPDATA\Programs\Still"
+          foreach ($f in "$dir\still.exe", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Still.lnk") {
             if (-not (Test-Path $f)) { throw "missing after install: $f" }
           }
-          if (-not (Test-Path "HKCU:\Software\Classes\Glint.Image\shell\open\command")) { throw "no Open with entry" }
+          if (-not (Test-Path "HKCU:\Software\Classes\Still.Image\shell\open\command")) { throw "no Open with entry" }
           if (([Environment]::GetEnvironmentVariable("Path", "User") -split ";") -notcontains $dir) { throw "not on PATH" }
           # The runner may have no GPU to open a window with, so this only warns.
-          $p = Start-Process "$dir\glint.exe" -PassThru
+          $p = Start-Process "$dir\still.exe" -PassThru
           Start-Sleep 5
-          if ($p.HasExited) { Write-Host "::warning::glint.exe exited straight away with code $($p.ExitCode)" }
+          if ($p.HasExited) { Write-Host "::warning::still.exe exited straight away with code $($p.ExitCode)" }
           else { $p | Stop-Process }
           ./scripts/install.ps1 -Uninstall
-          if (Test-Path "$dir\glint.exe") { throw "glint.exe still there after uninstall" }
-          if (Test-Path "HKCU:\Software\Classes\Glint.Image") { throw "Open with entry still there after uninstall" }
+          if (Test-Path "$dir\still.exe") { throw "still.exe still there after uninstall" }
+          if (Test-Path "HKCU:\Software\Classes\Still.Image") { throw "Open with entry still there after uninstall" }
           if (([Environment]::GetEnvironmentVariable("Path", "User") -split ";") -contains $dir) { throw "still on PATH after uninstall" }
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
-            dist/glint-windows-x64-setup.exe
-            dist/glint-windows-x64.zip
+            dist/still-windows-x64-setup.exe
+            dist/still-windows-x64.zip
 
   linux:
     runs-on: ubuntu-22.04 # older glibc, so the binary runs on more distributions
@@ -109,39 +109,39 @@ jobs:
       - name: Packages
         run: |
           export VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          mkdir -p dist/glint
-          nfpm package -f installer/linux/nfpm.yaml -p deb -t dist/glint-linux-x64.deb
-          nfpm package -f installer/linux/nfpm.yaml -p rpm -t dist/glint-linux-x64.rpm
-          install -m755 target/release/glint dist/glint/glint
-          install -m644 assets/linux/glint.desktop dist/glint/glint.desktop
-          install -m644 assets/brand/logo.svg dist/glint/glint.svg
-          tar -czf dist/glint-linux-x64.tar.gz -C dist glint
-          rpm -qpl dist/glint-linux-x64.rpm
+          mkdir -p dist/still
+          nfpm package -f installer/linux/nfpm.yaml -p deb -t dist/still-linux-x64.deb
+          nfpm package -f installer/linux/nfpm.yaml -p rpm -t dist/still-linux-x64.rpm
+          install -m755 target/release/still dist/still/still
+          install -m644 assets/linux/still.desktop dist/still/still.desktop
+          install -m644 assets/brand/logo.svg dist/still/still.svg
+          tar -czf dist/still-linux-x64.tar.gz -C dist still
+          rpm -qpl dist/still-linux-x64.rpm
 
       - name: Test the .deb
         run: |
-          sudo apt-get install -y ./dist/glint-linux-x64.deb
-          test -x /usr/bin/glint
-          test -f /usr/share/applications/glint.desktop
-          if ldd /usr/bin/glint | grep "not found"; then exit 1; fi
-          sudo apt-get remove -y glint
-          test ! -e /usr/bin/glint
+          sudo apt-get install -y ./dist/still-linux-x64.deb
+          test -x /usr/bin/still
+          test -f /usr/share/applications/still.desktop
+          if ldd /usr/bin/still | grep "not found"; then exit 1; fi
+          sudo apt-get remove -y still
+          test ! -e /usr/bin/still
 
       - name: Test install.sh
         run: |
-          sh scripts/install.sh --archive dist/glint-linux-x64.tar.gz
-          test -x ~/.local/bin/glint
-          test -f ~/.local/share/applications/glint.desktop
+          sh scripts/install.sh --archive dist/still-linux-x64.tar.gz
+          test -x ~/.local/bin/still
+          test -f ~/.local/share/applications/still.desktop
           sh scripts/install.sh --uninstall
-          test ! -e ~/.local/bin/glint
+          test ! -e ~/.local/bin/still
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux
           path: |
-            dist/glint-linux-x64.deb
-            dist/glint-linux-x64.rpm
-            dist/glint-linux-x64.tar.gz
+            dist/still-linux-x64.deb
+            dist/still-linux-x64.rpm
+            dist/still-linux-x64.tar.gz
 
   macos:
     runs-on: macos-latest
@@ -157,30 +157,30 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin
           cargo build --release --locked --target x86_64-apple-darwin
           mkdir -p target/release
-          lipo -create -output target/release/glint \
-            target/aarch64-apple-darwin/release/glint target/x86_64-apple-darwin/release/glint
+          lipo -create -output target/release/still \
+            target/aarch64-apple-darwin/release/still target/x86_64-apple-darwin/release/still
 
       - name: Disk image
         run: |
           mkdir -p dist/dmg
-          sh scripts/macos-bundle.sh target/release/glint dist/dmg/Glint.app
-          lipo -info dist/dmg/Glint.app/Contents/MacOS/glint
-          codesign --verify --deep --strict dist/dmg/Glint.app
+          sh scripts/macos-bundle.sh target/release/still dist/dmg/Still.app
+          lipo -info dist/dmg/Still.app/Contents/MacOS/still
+          codesign --verify --deep --strict dist/dmg/Still.app
           ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname Glint -srcfolder dist/dmg -ov -format UDZO dist/glint-macos.dmg
+          hdiutil create -volname Still -srcfolder dist/dmg -ov -format UDZO dist/still-macos.dmg
 
       - name: Test install.sh
         run: |
-          sh scripts/install.sh --archive dist/glint-macos.dmg
-          test -x ~/Applications/Glint.app/Contents/MacOS/glint
-          test -L ~/.local/bin/glint
+          sh scripts/install.sh --archive dist/still-macos.dmg
+          test -x ~/Applications/Still.app/Contents/MacOS/still
+          test -L ~/.local/bin/still
           sh scripts/install.sh --uninstall
-          test ! -e ~/Applications/Glint.app
+          test ! -e ~/Applications/Still.app
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/glint-macos.dmg
+          path: dist/still-macos.dmg
 
   release:
     needs: [windows, linux, macos]
@@ -196,4 +196,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "Glint ${GITHUB_REF_NAME#v}" --generate-notes
+            --title "Still ${GITHUB_REF_NAME#v}" --generate-notes

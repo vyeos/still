@@ -1,19 +1,19 @@
-<p align="center"><img src="assets/brand/logo.svg" width="96" alt="Glint logo"></p>
+<p align="center"><img src="assets/brand/logo.svg" width="96" alt="Still logo"></p>
 
-# Glint
+# Still
 
 A minimal, fast image viewer for the desktop, written in Rust with
 [GPUI](https://gpui.rs). Runs on Windows, macOS and Linux.
 
 <p align="center">
-  <img src="docs/screenshots/viewing.png" alt="Glint showing a dusk landscape, with its dimensions in the title bar and the controls below" width="900">
+  <img src="docs/screenshots/viewing.png" alt="Still showing a dusk landscape, with its dimensions in the title bar and the controls below" width="900">
 </p>
 
 ## Features
 
 | Feature | Details |
 | --- | --- |
-| Open | File picker, `glint photo.jpg`, Open with. Left and Right step through the folder. |
+| Open | File picker, `still photo.jpg`, Open with. Left and Right step through the folder. |
 | Formats | PNG, JPEG, GIF, WebP, BMP, TIFF, ICO. Camera rotation (EXIF) is applied. |
 | Zoom | Fit to window, actual size, keyboard steps up to 3200%, wheel zoom at the pointer, drag to pan |
 | Rotate | 90° either way |
@@ -53,27 +53,27 @@ as a small one. Rotating and cropping work on the full-resolution image.
 ## Install
 
 Download the installer for your system from the
-[latest release](https://github.com/vyeos/glint/releases/latest):
+[latest release](https://github.com/vyeos/still/releases/latest):
 
 | System | Download | |
 | --- | --- | --- |
-| Windows (x64) | [glint-windows-x64-setup.exe](https://github.com/vyeos/glint/releases/latest/download/glint-windows-x64-setup.exe) | Run it. No admin rights needed. |
-| macOS (Apple Silicon and Intel) | [glint-macos.dmg](https://github.com/vyeos/glint/releases/latest/download/glint-macos.dmg) | Open it and drag Glint to Applications. |
-| Ubuntu, Debian | [glint-linux-x64.deb](https://github.com/vyeos/glint/releases/latest/download/glint-linux-x64.deb) | `sudo apt install ./glint-linux-x64.deb` |
-| Fedora, openSUSE | [glint-linux-x64.rpm](https://github.com/vyeos/glint/releases/latest/download/glint-linux-x64.rpm) | `sudo dnf install ./glint-linux-x64.rpm` |
+| Windows (x64) | [still-windows-x64-setup.exe](https://github.com/vyeos/still/releases/latest/download/still-windows-x64-setup.exe) | Run it. No admin rights needed. |
+| macOS (Apple Silicon and Intel) | [still-macos.dmg](https://github.com/vyeos/still/releases/latest/download/still-macos.dmg) | Open it and drag Still to Applications. |
+| Ubuntu, Debian | [still-linux-x64.deb](https://github.com/vyeos/still/releases/latest/download/still-linux-x64.deb) | `sudo apt install ./still-linux-x64.deb` |
+| Fedora, openSUSE | [still-linux-x64.rpm](https://github.com/vyeos/still/releases/latest/download/still-linux-x64.rpm) | `sudo dnf install ./still-linux-x64.rpm` |
 
 Or from a terminal (run again to update):
 
 ```powershell
-irm https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/vyeos/still/main/scripts/install.ps1 | iex
 ```
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/vyeos/still/main/scripts/install.sh | sh
 ```
 
 The macOS app isn't notarized, so the first time, open **System Settings →
-Privacy & Security** and click **Open Anyway** next to Glint (the terminal
+Privacy & Security** and click **Open Anyway** next to Still (the terminal
 install skips this).
 
 ## Build
@@ -88,15 +88,15 @@ from `cargo run --release --example make_demo_image -- dusk.jpg`.
 
 ## Status
 
-Windows is the platform Glint is developed and tested on. The macOS and Linux
+Windows is the platform Still is developed and tested on. The macOS and Linux
 builds run in CI but haven't had much real-world use yet; issues welcome.
 
 [DESIGN.md](docs/DESIGN.md) has the design rules,
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) how the code is laid out and what
-keeps it fast, and [RELEASE.md](docs/RELEASE.md) how releases are built. Glint shares its design
-with [Ember](https://github.com/vyeos/ember), the video player.
+keeps it fast, and [RELEASE.md](docs/RELEASE.md) how releases are built. Still shares its design
+with [Reel](https://github.com/vyeos/reel), the video player.
 
-Glint is MIT licensed, and its icons are its own. It bundles
+Still is MIT licensed, and its icons are its own. It bundles
 [Barlow Semi Condensed](https://github.com/jpt/barlow) and
 [Azeret Mono](https://github.com/displaay/azeret), both under the SIL Open Font
 License (see `assets/fonts`).
