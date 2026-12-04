@@ -17,7 +17,7 @@ and shipping are in [RELEASE.md](RELEASE.md).
 | Where decoding runs | GPUI's background executor, plus rayon  | One dedicated worker thread (PDFium isn't thread-safe) | The backend's own thread (main thread on macOS) |
 | What is decoded     | The whole image, once                   | One page at one zoom, on demand                | A stream of frames, continuously                 |
 | What reaches GPUI   | A chain of BGRA textures, halving in size | One BGRA image per page per zoom level        | The newest frame, already scaled and turned      |
-| UI library          | Plain GPUI, own widgets                 | `gpui-kit` components, Zed's look              | Plain GPUI, own widgets                          |
+| UI library          | Plain GPUI, own widgets                 | Plain GPUI, own widgets                        | Plain GPUI, own widgets                          |
 | Code layout         | `viewer/` by concern, `ui/` by region   | `viewer/` by concern, `ui/` by region          | One `player.rs`                                  |
 
 ## Code layout
@@ -165,10 +165,10 @@ is the original and the history starts again.
   `WakeSignal` and its 700 ms debounced settings save.
 - **Memory has a stated bound.** Glint: two neighbours and two crop pictures.
   Quire: 48 pages. Ember: one frame.
-- **Release builds are tuned.** Glint and Ember use `opt-level = 3`, thin LTO,
+- **Release builds are tuned.** All three use `opt-level = 3`, thin LTO,
   one codegen unit, `panic = "abort"` and stripped symbols, and build
   dependencies at `opt-level = 2` even in debug so decoding isn't painfully
-  slow while developing. Quire uses Cargo's defaults.
+  slow while developing.
 
 ## Where it could go next
 
