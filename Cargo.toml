@@ -11,6 +11,7 @@ anyhow = "1"
 flume = { version = "0.11", default-features = false, features = ["async"] }
 gpui = "0.2.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "rayon"] }
+rayon = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

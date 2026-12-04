@@ -9,7 +9,8 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::RenderImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use rayon::prelude::*;
 
 /// File extensions Glint opens, and lists when stepping through a folder.
 pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "tif", "tiff", "ico"];
@@ -142,8 +143,17 @@ pub fn save(image: &DynamicImage, path: &Path) -> Result<u64> {
 }
 
 /// Display textures: the image (capped at `MAX_TEXTURE`), then halves of it.
+///
+/// Every step works on BGRA, the order GPUI uploads, so no level needs a
+/// channel swap of its own, and every step is split across cores by rows.
 pub fn build_levels(image: &DynamicImage) -> Vec<Arc<RenderImage>> {
-    let mut current = image.to_rgba8();
+    let opaque = !image.color().has_alpha();
+    let mut current = to_bgra(image);
+    // Far past the cap, halve first (cheap and parallel) so the filtered resize
+    // below works on at most twice the cap instead of the whole image.
+    while current.width().max(current.height()) >= MAX_TEXTURE * 2 {
+        current = halve(&current, opaque);
+    }
     let longest = current.width().max(current.height());
     if longest > MAX_TEXTURE {
         let scale = MAX_TEXTURE as f32 / longest as f32;
@@ -152,7 +162,7 @@ pub fn build_levels(image: &DynamicImage) -> Vec<Arc<RenderImage>> {
     }
     let mut levels = Vec::new();
     loop {
-        let next = (current.width().max(current.height()) / 2 >= MIN_LEVEL).then(|| halve(&current));
+        let next = (current.width().max(current.height()) / 2 >= MIN_LEVEL).then(|| halve(&current, opaque));
         levels.push(to_texture(current));
         match next {
             Some(next) => current = next,
@@ -162,34 +172,72 @@ pub fn build_levels(image: &DynamicImage) -> Vec<Arc<RenderImage>> {
     levels
 }
 
-/// Half size, each pixel the alpha-weighted mean of a 2x2 block.
-fn halve(src: &RgbaImage) -> RgbaImage {
-    let (w, h) = ((src.width() / 2).max(1), (src.height() / 2).max(1));
-    let (sw, sh) = (src.width(), src.height());
-    RgbaImage::from_fn(w, h, |x, y| {
-        let (mut r, mut g, mut b, mut a) = (0u32, 0u32, 0u32, 0u32);
-        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let Rgba([pr, pg, pb, pa]) = *src.get_pixel((x * 2 + dx).min(sw - 1), (y * 2 + dy).min(sh - 1));
-            let pa = pa as u32;
-            r += pr as u32 * pa;
-            g += pg as u32 * pa;
-            b += pb as u32 * pa;
-            a += pa;
-        }
-        if a == 0 {
-            Rgba([0, 0, 0, 0])
-        } else {
-            Rgba([(r / a) as u8, (g / a) as u8, (b / a) as u8, (a / 4) as u8])
-        }
-    })
+/// The image as 8-bit BGRA with straight alpha, in one parallel pass for the
+/// common layouts (8-bit RGB, RGBA, gray, gray with alpha).
+fn to_bgra(image: &DynamicImage) -> RgbaImage {
+    let (w, h) = (image.width(), image.height());
+    let row = w as usize * 4;
+    let mut out = vec![0u8; row * h as usize];
+    if row == 0 {
+        return RgbaImage::from_raw(w, h, out).expect("empty buffer");
+    }
+    // Copies each source row (`channels` bytes a pixel) into a BGRA row.
+    fn convert(src: &[u8], channels: usize, out: &mut [u8], row: usize, pixel: fn(&[u8]) -> [u8; 4]) {
+        out.par_chunks_mut(row).zip(src.par_chunks(row / 4 * channels)).for_each(|(dst, src)| {
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(channels)) {
+                d.copy_from_slice(&pixel(s));
+            }
+        });
+    }
+    match image {
+        DynamicImage::ImageRgb8(src) => convert(src.as_raw(), 3, &mut out, row, |s| [s[2], s[1], s[0], 255]),
+        DynamicImage::ImageRgba8(src) => convert(src.as_raw(), 4, &mut out, row, |s| [s[2], s[1], s[0], s[3]]),
+        DynamicImage::ImageLuma8(src) => convert(src.as_raw(), 1, &mut out, row, |s| [s[0], s[0], s[0], 255]),
+        DynamicImage::ImageLumaA8(src) => convert(src.as_raw(), 2, &mut out, row, |s| [s[0], s[0], s[0], s[1]]),
+        // 16-bit and float images: let `image` narrow them, then reorder.
+        other => convert(other.to_rgba8().as_raw(), 4, &mut out, row, |s| [s[2], s[1], s[0], s[3]]),
+    }
+    RgbaImage::from_raw(w, h, out).expect("buffer matches its size")
 }
 
-/// GPUI textures are BGRA with straight alpha.
-fn to_texture(mut rgba: RgbaImage) -> Arc<RenderImage> {
-    for pixel in rgba.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-    Arc::new(RenderImage::new([image::Frame::new(rgba)]))
+/// Half size, each pixel the alpha-weighted mean of a 2x2 block. Works on any
+/// 4-channel order with alpha last. `opaque` skips the weighting, which gives
+/// the same result when every alpha is 255.
+fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    let (w, h) = ((sw / 2).max(1), (sh / 2).max(1));
+    let (raw, stride) = (src.as_raw().as_slice(), sw * 4);
+    let mut out = vec![0u8; w * h * 4];
+    out.par_chunks_mut(w * 4).enumerate().for_each(|(y, dst)| {
+        let top = &raw[(y * 2).min(sh - 1) * stride..][..stride];
+        let bottom = &raw[(y * 2 + 1).min(sh - 1) * stride..][..stride];
+        for (x, d) in dst.chunks_exact_mut(4).enumerate() {
+            let (x0, x1) = ((x * 2).min(sw - 1) * 4, (x * 2 + 1).min(sw - 1) * 4);
+            let block = [&top[x0..x0 + 4], &top[x1..x1 + 4], &bottom[x0..x0 + 4], &bottom[x1..x1 + 4]];
+            if opaque {
+                for c in 0..3 {
+                    d[c] = (block.iter().map(|p| p[c] as u32).sum::<u32>() / 4) as u8;
+                }
+                d[3] = 255;
+                continue;
+            }
+            let a: u32 = block.iter().map(|p| p[3] as u32).sum();
+            if a == 0 {
+                d.fill(0);
+                continue;
+            }
+            for c in 0..3 {
+                d[c] = (block.iter().map(|p| p[c] as u32 * p[3] as u32).sum::<u32>() / a) as u8;
+            }
+            d[3] = (a / 4) as u8;
+        }
+    });
+    RgbaImage::from_raw(w as u32, h as u32, out).expect("buffer matches its size")
+}
+
+/// GPUI textures are BGRA with straight alpha; `bgra` already is.
+fn to_texture(bgra: RgbaImage) -> Arc<RenderImage> {
+    Arc::new(RenderImage::new([image::Frame::new(bgra)]))
 }
 
 /// Images in the same folder as `path`, in natural order ("2.png" before "10.png").
@@ -277,6 +325,7 @@ pub fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
 
     #[test]
     fn natural_order() {
@@ -310,7 +359,32 @@ mod tests {
     fn halving_ignores_transparent_color() {
         let mut src = RgbaImage::new(2, 2);
         src.put_pixel(0, 0, Rgba([200, 100, 0, 255]));
-        assert_eq!(*halve(&src).get_pixel(0, 0), Rgba([200, 100, 0, 63]));
+        assert_eq!(*halve(&src, false).get_pixel(0, 0), Rgba([200, 100, 0, 63]));
+    }
+
+    #[test]
+    fn opaque_halving_matches_weighted() {
+        let src = RgbaImage::from_fn(7, 5, |x, y| Rgba([(x * 37) as u8, (y * 51) as u8, (x * y * 13) as u8, 255]));
+        assert_eq!(halve(&src, true), halve(&src, false));
+        // Odd sizes repeat the last row and column.
+        assert_eq!(halve(&src, true).dimensions(), (3, 2));
+    }
+
+    #[test]
+    fn every_layout_becomes_bgra() {
+        let rgb = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(3, 2, image::Rgb([10, 20, 30])));
+        assert_eq!(to_bgra(&rgb).get_pixel(2, 1), &Rgba([30, 20, 10, 255]));
+        let gray = DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_pixel(2, 2, image::LumaA([90, 7])));
+        assert_eq!(to_bgra(&gray).get_pixel(1, 1), &Rgba([90, 90, 90, 7]));
+        let deep = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(2, 2, image::Rgb([0xffffu16, 0, 0x8080])));
+        assert_eq!(to_bgra(&deep).get_pixel(0, 0), &Rgba([0x80, 0, 0xff, 255]));
+    }
+
+    #[test]
+    fn huge_images_are_capped() {
+        let image = DynamicImage::ImageRgb8(image::RgbImage::new(MAX_TEXTURE * 2 + 10, 4));
+        let picture = Picture::new(image);
+        assert_eq!(picture.levels[0].size(0).width.0 as u32, MAX_TEXTURE);
     }
 
     #[test]
