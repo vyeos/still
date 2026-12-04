@@ -65,9 +65,6 @@ pub fn accent_subtle() -> Hsla {
 pub fn on_accent() -> Hsla {
     hsla(rgb(0x0c1a20))
 }
-pub fn track() -> Hsla {
-    hsla(rgb(0x3a3f4a))
-}
 pub fn danger() -> Hsla {
     hsla(rgb(0xc42b1c))
 }

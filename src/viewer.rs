@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{prelude::*, *};
 use image::{DynamicImage, ImageFormat};
 
+use crate::crop::{self, Aspect, Handle, Rect};
 use crate::document::{self, Edit, Picture};
 use crate::theme::{self, MONO_FONT, UI_FONT};
 use crate::ui::{self, brand_mark, ghost_button, icon_button, kbd, label, primary_button, tip};
@@ -26,6 +27,10 @@ actions!(
         RotateCcw,
         Undo,
         Save,
+        ToggleCrop,
+        ApplyCrop,
+        CycleAspect,
+        SwapAspect,
         ToggleFullscreen,
         Escape,
         ToggleHelp,
@@ -54,6 +59,17 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[("Left / Right", "Previous / next image"), (OPEN_KEYS, "Open file"), (SAVE_KEYS, "Save a copy")],
     ),
     ("Edit", &[("R / Shift R", "Rotate right / left"), (UNDO_KEYS, "Undo")]),
+    (
+        "Crop",
+        &[
+            ("C", "Crop"),
+            ("Drag", "Move, resize or redraw"),
+            ("A", "Next aspect ratio"),
+            ("X", "Portrait / landscape"),
+            ("Enter", "Apply"),
+            ("Esc", "Cancel"),
+        ],
+    ),
     (
         "View",
         &[
@@ -91,6 +107,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-z", Undo, ctx),
         KeyBinding::new("secondary-s", Save, ctx),
         KeyBinding::new("secondary-shift-s", Save, ctx),
+        KeyBinding::new("c", ToggleCrop, ctx),
+        KeyBinding::new("enter", ApplyCrop, Some("Crop")),
+        KeyBinding::new("a", CycleAspect, Some("Crop")),
+        KeyBinding::new("x", SwapAspect, Some("Crop")),
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
         KeyBinding::new("alt-enter", ToggleFullscreen, ctx),
@@ -136,6 +156,95 @@ enum Job {
 #[derive(Clone, Copy)]
 enum Drag {
     Pan { from: Point<Pixels>, start: (f32, f32) },
+    /// Moving or resizing the crop rectangle.
+    Crop { handle: Handle, start: Rect, from: Point<Pixels> },
+    /// Drawing a new crop rectangle from a corner, in image pixels.
+    CropNew { anchor: (f32, f32) },
+}
+
+/// Crop mode: the rectangle (image pixels) and how it is constrained.
+#[derive(Clone, Copy)]
+struct CropState {
+    rect: Rect,
+    aspect: Aspect,
+    portrait: bool,
+}
+
+impl CropState {
+    fn ratio(&self, bounds: (f32, f32)) -> Option<f32> {
+        self.aspect.ratio(self.portrait, bounds)
+    }
+}
+
+/// How far from a crop edge or corner (logical pixels) the pointer still grabs it.
+const HANDLE_REACH: f32 = 10.;
+/// Space around the image in crop mode, so handles at the edges stay reachable.
+const CROP_INSET: f32 = 28.;
+
+fn to_f32(p: Point<Pixels>) -> (f32, f32) {
+    (f32::from(p.x), f32::from(p.y))
+}
+
+/// A crop rectangle in image pixels, placed over the image's on-screen rect.
+fn crop_to_screen(rect: Rect, image: Bounds<Pixels>, bounds: (f32, f32)) -> Rect {
+    let scale = f32::from(image.size.width) / bounds.0.max(1.);
+    Rect::new(
+        f32::from(image.origin.x) + rect.x * scale,
+        f32::from(image.origin.y) + rect.y * scale,
+        rect.w * scale,
+        rect.h * scale,
+    )
+}
+
+/// The crop overlay: the image dimmed outside the crop, a hairline frame in the
+/// accent, rule-of-thirds guides, and square handles at corners and edge midpoints.
+fn paint_crop(window: &mut Window, image: Bounds<Pixels>, crop: Rect) {
+    let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.))));
+    let (ix, iy) = to_f32(image.origin);
+    let (iw, ih) = (f32::from(image.size.width), f32::from(image.size.height));
+    let shade = theme::crop_shade();
+    window.paint_quad(fill(b(ix, iy, iw, crop.y - iy), shade));
+    window.paint_quad(fill(b(ix, crop.bottom(), iw, iy + ih - crop.bottom()), shade));
+    window.paint_quad(fill(b(ix, crop.y, crop.x - ix, crop.h), shade));
+    window.paint_quad(fill(b(crop.right(), crop.y, ix + iw - crop.right(), crop.h), shade));
+
+    let guide = theme::text().opacity(0.28);
+    for i in 1..3 {
+        let t = i as f32 / 3.;
+        window.paint_quad(fill(b(crop.x + crop.w * t, crop.y, 1., crop.h), guide));
+        window.paint_quad(fill(b(crop.x, crop.y + crop.h * t, crop.w, 1.), guide));
+    }
+    window.paint_quad(outline(b(crop.x, crop.y, crop.w, crop.h), theme::accent(), BorderStyle::Solid));
+
+    const HANDLE: f32 = 8.;
+    let (cx, cy) = crop.center();
+    for (x, y) in [
+        (crop.x, crop.y),
+        (cx, crop.y),
+        (crop.right(), crop.y),
+        (crop.x, cy),
+        (crop.right(), cy),
+        (crop.x, crop.bottom()),
+        (cx, crop.bottom()),
+        (crop.right(), crop.bottom()),
+    ] {
+        window.paint_quad(quad(
+            b(x - HANDLE / 2., y - HANDLE / 2., HANDLE, HANDLE),
+            px(0.),
+            theme::accent(),
+            px(1.),
+            theme::stage(),
+            BorderStyle::Solid,
+        ));
+    }
+}
+
+/// A screen point in image pixels, clamped to the image.
+fn screen_to_image(point: Point<Pixels>, image: Bounds<Pixels>, bounds: (f32, f32)) -> (f32, f32) {
+    let scale = bounds.0 / f32::from(image.size.width).max(1.);
+    let x = (f32::from(point.x - image.origin.x) * scale).clamp(0., bounds.0);
+    let y = (f32::from(point.y - image.origin.y) * scale).clamp(0., bounds.1);
+    (x, y)
 }
 
 /// Where the image sits on screen for a given stage and zoom.
@@ -151,11 +260,20 @@ struct Layout {
     pannable: bool,
 }
 
-fn layout(stage: Bounds<Pixels>, image: (u32, u32), zoom: Option<f32>, pan: (f32, f32), scale: f32) -> Layout {
+/// `inset` keeps a margin around a fitted image.
+fn layout(
+    stage: Bounds<Pixels>,
+    image: (u32, u32),
+    zoom: Option<f32>,
+    pan: (f32, f32),
+    scale: f32,
+    inset: f32,
+) -> Layout {
     let (iw, ih) = (image.0.max(1) as f32, image.1.max(1) as f32);
     let (sw, sh) = (f32::from(stage.size.width).max(1.), f32::from(stage.size.height).max(1.));
+    let (fw, fh) = ((sw - 2. * inset).max(1.), (sh - 2. * inset).max(1.));
     // Fit never enlarges: a small image shows at its actual size.
-    let fit = (sw * scale / iw).min(sh * scale / ih).min(1.);
+    let fit = (fw * scale / iw).min(fh * scale / ih).min(1.);
     let zoom = zoom.unwrap_or(fit);
     let (w, h) = (iw * zoom / scale, ih * zoom / scale);
     let (max_x, max_y) = (((w - sw) / 2.).max(0.), ((h - sh) / 2.).max(0.));
@@ -179,6 +297,8 @@ pub struct Viewer {
     doc: Option<Doc>,
     /// Images in the open file's folder, for Left / Right.
     files: Vec<PathBuf>,
+    /// The file shown or being opened.
+    path: Option<PathBuf>,
     load_gen: usize,
     _load: Option<Task<()>>,
     jobs: VecDeque<Job>,
@@ -193,6 +313,8 @@ pub struct Viewer {
     pan: (f32, f32),
     stage: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<Drag>,
+    crop: Option<CropState>,
+    crop_hover: Option<Handle>,
 
     help: bool,
     osd: Option<SharedString>,
@@ -216,6 +338,7 @@ impl Viewer {
             status: Status::Idle,
             doc: None,
             files: Vec::new(),
+            path: None,
             load_gen: 0,
             _load: None,
             jobs: VecDeque::new(),
@@ -226,6 +349,8 @@ impl Viewer {
             pan: (0., 0.),
             stage: Rc::default(),
             drag: None,
+            crop: None,
+            crop_hover: None,
             help: false,
             osd: None,
             osd_gen: 0,
@@ -249,9 +374,11 @@ impl Viewer {
     /// screen until the new one is ready, so stepping through a folder doesn't flash.
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.title = file_name(&path).into();
+        self.path = Some(path.clone());
         self.status = Status::Loading;
         self.help = false;
         self.drag = None;
+        self.crop = None;
         self.jobs.clear();
         self.running = None;
         self.load_gen += 1;
@@ -292,6 +419,7 @@ impl Viewer {
             self.retired.extend(old.picture.levels);
         }
         self.doc = doc;
+        self.crop = None;
         self.zoom = None;
         self.pan = (0., 0.);
     }
@@ -315,7 +443,7 @@ impl Viewer {
 
     /// The path being shown or loaded.
     fn current_path(&self) -> Option<&Path> {
-        self.doc.as_ref().map(|d| d.path.as_path())
+        self.path.as_deref()
     }
 
     fn file_index(&self) -> Option<usize> {
@@ -325,7 +453,7 @@ impl Viewer {
 
     /// Opens the next (`1`) or previous (`-1`) image in the folder, wrapping around.
     fn step_file(&mut self, direction: isize, cx: &mut Context<Self>) {
-        if matches!(self.status, Status::Loading) || self.files.len() < 2 {
+        if self.files.len() < 2 {
             return;
         }
         let Some(index) = self.file_index() else { return };
@@ -407,11 +535,98 @@ impl Viewer {
             }
         };
         let old = std::mem::replace(&mut doc.picture, picture);
+        let before = (old.image.width() as f32, old.image.height() as f32);
         self.retired.extend(old.levels);
+        // A rotation while cropping turns the crop rectangle with the image.
+        if let (Some(crop), Job::Apply(edit @ (Edit::RotateCw | Edit::RotateCcw))) = (self.crop.as_mut(), job) {
+            crop.rect = if edit == Edit::RotateCw { crop.rect.rotated_cw(before) } else { crop.rect.rotated_ccw(before) };
+            crop.portrait = !crop.portrait;
+        }
         self.pan = (0., 0.);
         if let Some(message) = message {
             self.show_osd(message, cx);
         }
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        // Undo inside crop mode backs out of the crop first.
+        if self.crop.take().is_some() {
+            self.drag = None;
+            cx.notify();
+            return;
+        }
+        self.queue(Job::Undo, cx);
+    }
+
+    // ----- crop ------------------------------------------------------------
+
+    fn image_bounds(&self) -> (f32, f32) {
+        self.doc.as_ref().map(|d| d.picture.size()).map(|(w, h)| (w as f32, h as f32)).unwrap_or((1., 1.))
+    }
+
+    fn toggle_crop(&mut self, cx: &mut Context<Self>) {
+        if self.crop.take().is_some() {
+            self.drag = None;
+            cx.notify();
+            return;
+        }
+        if self.doc.is_none() || !matches!(self.status, Status::Ready) || self.busy() {
+            return;
+        }
+        let bounds = self.image_bounds();
+        self.crop = Some(CropState { rect: Rect::full(bounds), aspect: Aspect::Free, portrait: bounds.1 > bounds.0 });
+        self.crop_hover = None;
+        self.zoom = None;
+        self.pan = (0., 0.);
+        cx.notify();
+    }
+
+    fn set_crop_rect(&mut self, rect: Rect, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop.as_mut() {
+            if crop.rect != rect {
+                crop.rect = rect;
+                cx.notify();
+            }
+        }
+    }
+
+    fn set_aspect(&mut self, aspect: Aspect, portrait: bool, cx: &mut Context<Self>) {
+        let bounds = self.image_bounds();
+        let Some(crop) = self.crop.as_mut() else { return };
+        crop.aspect = aspect;
+        crop.portrait = portrait;
+        if let Some(ratio) = crop.ratio(bounds) {
+            crop.rect = crop::fit(ratio, crop.rect, bounds);
+        }
+        cx.notify();
+    }
+
+    fn cycle_aspect(&mut self, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop {
+            self.set_aspect(crop.aspect.next(), crop.portrait, cx);
+        }
+    }
+
+    fn swap_aspect(&mut self, cx: &mut Context<Self>) {
+        if let Some(crop) = self.crop {
+            self.set_aspect(crop.aspect, !crop.portrait, cx);
+        }
+    }
+
+    fn apply_crop(&mut self, cx: &mut Context<Self>) {
+        let Some(crop) = self.crop else { return };
+        if self.busy() {
+            return;
+        }
+        let Some(size) = self.doc.as_ref().map(|d| d.picture.size()) else { return };
+        let (x, y, w, h) = crop.rect.pixels(size);
+        self.crop = None;
+        self.drag = None;
+        if (x, y, w, h) != (0, 0, size.0, size.1) {
+            self.zoom = None;
+            self.queue(Job::Apply(Edit::Crop { x, y, w, h }), cx);
+        }
+        cx.notify();
     }
 
     fn rotate(&mut self, clockwise: bool, cx: &mut Context<Self>) {
@@ -476,13 +691,15 @@ impl Viewer {
         doc.path = path.clone();
         self.title = file_name(&path).into();
         self.files = document::siblings(&path);
+        self.path = Some(path);
     }
 
     // ----- zoom and pan ----------------------------------------------------
 
     fn layout_now(&self, window: &Window) -> Option<Layout> {
         let doc = self.doc.as_ref()?;
-        Some(layout(self.stage.get(), doc.picture.size(), self.zoom, self.pan, window.scale_factor()))
+        let inset = if self.crop.is_some() { CROP_INSET } else { 0. };
+        Some(layout(self.stage.get(), doc.picture.size(), self.zoom, self.pan, window.scale_factor(), inset))
     }
 
     /// Zooms to `zoom` (`None` = fit), keeping the image point under `anchor` still.
@@ -507,7 +724,6 @@ impl Viewer {
         if let Some(after) = self.layout_now(window) {
             self.pan = after.pan;
         }
-        self.show_osd(format!("Zoom  {}", format_zoom(new_zoom)), cx);
         cx.notify();
     }
 
@@ -538,7 +754,22 @@ impl Viewer {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(now) = self.layout_now(window) else { return };
-        if event.button == MouseButton::Left && event.click_count == 2 {
+        if let Some(crop) = self.crop {
+            let bounds = self.image_bounds();
+            let screen = crop_to_screen(crop.rect, now.rect, bounds);
+            let handle = crop::hit(screen, to_f32(event.position), HANDLE_REACH);
+            if event.click_count == 2 && handle == Some(Handle::Move) {
+                self.apply_crop(cx);
+                return;
+            }
+            self.drag = Some(match handle {
+                Some(handle) => Drag::Crop { handle, start: crop.rect, from: event.position },
+                None => Drag::CropNew { anchor: screen_to_image(event.position, now.rect, bounds) },
+            });
+            cx.notify();
+            return;
+        }
+        if event.click_count == 2 {
             self.toggle_actual_size(Some(event.position), window, cx);
             return;
         }
@@ -558,7 +789,37 @@ impl Viewer {
                 }
                 cx.notify();
             }
-            None => {}
+            Some(Drag::Crop { handle, start, from }) => {
+                let (Some(now), Some(crop)) = (self.layout_now(window), self.crop) else { return };
+                let bounds = self.image_bounds();
+                // Screen pixels to image pixels.
+                let per_px = bounds.0 / f32::from(now.rect.size.width).max(1.);
+                let delta = event.position - from;
+                let delta = (f32::from(delta.x) * per_px, f32::from(delta.y) * per_px);
+                let rect = crop::drag(start, handle, delta, crop.ratio(bounds), bounds);
+                self.set_crop_rect(rect, cx);
+            }
+            Some(Drag::CropNew { anchor }) => {
+                let (Some(now), Some(crop)) = (self.layout_now(window), self.crop) else { return };
+                let bounds = self.image_bounds();
+                let to = screen_to_image(event.position, now.rect, bounds);
+                // Ignore the first pixels of travel so a click doesn't collapse the crop.
+                let reach = 4. * bounds.0 / f32::from(now.rect.size.width).max(1.);
+                if (to.0 - anchor.0).abs() < reach && (to.1 - anchor.1).abs() < reach {
+                    return;
+                }
+                self.set_crop_rect(crop::from_corners(anchor, to, crop.ratio(bounds), bounds), cx);
+            }
+            None => {
+                if let (Some(crop), Some(now)) = (self.crop, self.layout_now(window)) {
+                    let screen = crop_to_screen(crop.rect, now.rect, self.image_bounds());
+                    let hover = crop::hit(screen, to_f32(event.position), HANDLE_REACH);
+                    if hover != self.crop_hover {
+                        self.crop_hover = hover;
+                        cx.notify();
+                    }
+                }
+            }
         }
         if self.fullscreen && (!self.chrome_visible || self.last_poke.elapsed() > Duration::from_millis(250)) {
             self.reveal_chrome(cx);
@@ -588,6 +849,9 @@ impl Viewer {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.help {
             self.help = false;
+        } else if self.crop.is_some() {
+            self.crop = None;
+            self.drag = None;
         } else if window.is_fullscreen() {
             window.toggle_fullscreen();
         }
@@ -629,7 +893,11 @@ impl Viewer {
         self.hide_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CHROME_HIDE_AFTER).await;
             this.update(cx, |viewer, cx| {
-                let idle = viewer.fullscreen && !viewer.controls_hovered && !viewer.help && viewer.drag.is_none();
+                let idle = viewer.fullscreen
+                    && !viewer.controls_hovered
+                    && !viewer.help
+                    && viewer.drag.is_none()
+                    && viewer.crop.is_none();
                 if idle && viewer.chrome_visible {
                     viewer.chrome_visible = false;
                     viewer.chrome_gen += 1;
@@ -698,7 +966,11 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomActual, window, cx| this.zoom_to(Some(1.), None, window, cx)))
             .on_action(cx.listener(|this, _: &RotateCw, _, cx| this.rotate(true, cx)))
             .on_action(cx.listener(|this, _: &RotateCcw, _, cx| this.rotate(false, cx)))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| this.queue(Job::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
+            .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
+            .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
+            .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.prompt_save(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
@@ -887,8 +1159,21 @@ impl Viewer {
         let picture = self.doc.as_ref().map(|d| d.picture.clone());
         let (zoom, pan) = (self.zoom, self.pan);
         let pannable = self.layout_now(window).is_some_and(|l| l.pannable);
+        let crop = self.crop;
+        let inset = if crop.is_some() { CROP_INSET } else { 0. };
+        let handle_cursor = |handle: Handle| match handle {
+            Handle::Move => CursorStyle::OpenHand,
+            Handle::N | Handle::S => CursorStyle::ResizeUpDown,
+            Handle::E | Handle::W => CursorStyle::ResizeLeftRight,
+            Handle::NW | Handle::SE => CursorStyle::ResizeUpLeftDownRight,
+            Handle::NE | Handle::SW => CursorStyle::ResizeUpRightDownLeft,
+        };
         let cursor = match self.drag {
             Some(Drag::Pan { .. }) => CursorStyle::ClosedHand,
+            Some(Drag::Crop { handle: Handle::Move, .. }) => CursorStyle::ClosedHand,
+            Some(Drag::Crop { handle, .. }) => handle_cursor(handle),
+            Some(Drag::CropNew { .. }) => CursorStyle::Crosshair,
+            None if crop.is_some() => self.crop_hover.map_or(CursorStyle::Crosshair, handle_cursor),
             None if pannable => CursorStyle::OpenHand,
             None => CursorStyle::Arrow,
         };
@@ -896,6 +1181,7 @@ impl Viewer {
 
         div()
             .id("stage")
+            .when(crop.is_some(), |d| d.key_context("Crop"))
             // Focus lives on the stage, not the window root: GPUI marks mouse-downs inside a
             // focusable element as handled, which on Windows would swallow the title bar's
             // non-client press and stop the OS from dragging the window.
@@ -928,9 +1214,13 @@ impl Viewer {
                     move |bounds, _, window, _| {
                         let Some(picture) = picture else { return };
                         let scale = window.scale_factor();
-                        let at = layout(bounds, picture.size(), zoom, pan, scale);
+                        let at = layout(bounds, picture.size(), zoom, pan, scale, inset);
                         let level = picture.level_for(f32::from(at.rect.size.width) * scale).clone();
                         let _ = window.paint_image(at.rect, Corners::default(), level, 0, false);
+                        if let Some(crop) = crop {
+                            let (w, h) = picture.size();
+                            paint_crop(window, at.rect, crop_to_screen(crop.rect, at.rect, (w as f32, h as f32)));
+                        }
                     },
                 )
                 .absolute()
@@ -996,7 +1286,68 @@ impl Viewer {
             )
     }
 
-    fn render_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_bottom_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.crop {
+            Some(crop) => self.render_crop_bar(crop, cx).into_any_element(),
+            None => self.render_view_bar(window, cx).into_any_element(),
+        }
+    }
+
+    /// Crop mode: aspect ratios on the left, the crop size, then Cancel and Apply.
+    fn render_crop_bar(&mut self, crop: CropState, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = self.doc.as_ref().map(|d| d.picture.size()).unwrap_or((1, 1));
+        let (_, _, w, h) = crop.rect.pixels(size);
+        let flippable = !matches!(crop.aspect, Aspect::Free | Aspect::Square);
+
+        div()
+            .flex_none()
+            .h(px(44.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .bg(if self.fullscreen { theme::scrim() } else { theme::chrome() })
+            .border_t_1()
+            .border_color(theme::border())
+            .child(label("Crop").text_color(theme::accent()).mr(px(10.)))
+            .children(Aspect::ALL.iter().map(|&aspect| {
+                ui::chip(SharedString::from(format!("aspect-{aspect:?}")), aspect.label(crop.portrait), crop.aspect == aspect)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let portrait = this.crop.map_or(false, |c| c.portrait);
+                        this.set_aspect(aspect, portrait, cx);
+                    }))
+            }))
+            .child(
+                icon_button("aspect-swap", "swap", false, flippable)
+                    .tooltip(tip("Portrait / landscape", Some("X")))
+                    .when(flippable, |d| d.on_click(cx.listener(|this, _, _, cx| this.swap_aspect(cx)))),
+            )
+            .child(
+                div()
+                    .ml(px(12.))
+                    .font_family(MONO_FONT)
+                    .text_size(px(12.))
+                    .text_color(theme::text())
+                    .child(format!("{w} × {h}")),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(ghost_button("crop-cancel", "Cancel", Some("Esc")).on_click(cx.listener(|this, _, _, cx| {
+                        this.crop = None;
+                        this.drag = None;
+                        cx.notify();
+                    })))
+                    .child(
+                        primary_button("crop-apply", "check", "Apply", Some("Enter"))
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_crop(cx))),
+                    ),
+            )
+    }
+
+    fn render_view_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.doc.is_some();
         let now = self.layout_now(window);
         let fit_mode = self.zoom.is_none();
@@ -1044,6 +1395,11 @@ impl Viewer {
                 icon_button("rotate-cw", "rotate", false, ready)
                     .tooltip(tip("Rotate right", Some("R")))
                     .on_click(cx.listener(|this, _, _, cx| this.rotate(true, cx))),
+            )
+            .child(
+                icon_button("crop", "crop", false, ready)
+                    .tooltip(tip("Crop", Some("C")))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx))),
             )
             .child(
                 icon_button("undo", "undo", false, edited)
@@ -1193,7 +1549,9 @@ impl Viewer {
                 )
                 .child(
                     div()
+                        .flex_none()
                         .text_size(px(22.))
+                        .line_height(px(30.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(if self.title.is_empty() { SharedString::from("Open error") } else { self.title.clone() }),

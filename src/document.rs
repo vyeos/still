@@ -97,12 +97,14 @@ pub fn decode(path: &Path) -> Result<Decoded> {
 }
 
 fn describe(err: image::ImageError) -> anyhow::Error {
-    match err {
-        image::ImageError::Unsupported(e) => anyhow!("Glint can't decode this file: {e}."),
-        image::ImageError::Decoding(e) => anyhow!("The file looks damaged: {e}."),
-        image::ImageError::IoError(e) => anyhow!("The file can't be read: {e}."),
-        other => anyhow!("{other}"),
-    }
+    let (lead, detail) = match &err {
+        image::ImageError::Unsupported(e) => ("Glint can't decode this file", e.to_string()),
+        image::ImageError::Decoding(e) => ("The file looks damaged", e.to_string()),
+        image::ImageError::IoError(e) => ("The file can't be read", e.to_string()),
+        other => return anyhow!("{other}"),
+    };
+    let detail = detail.trim_end_matches('.');
+    anyhow!("{lead}: {detail}.")
 }
 
 /// Re-applies `edits` to `original` (used by undo).
