@@ -138,7 +138,7 @@ impl Viewer {
         if doc.bytes > 0 {
             parts.push(document::format_bytes(doc.bytes));
         }
-        if !doc.edits.is_empty() {
+        if doc.edited() {
             parts.push("Edited".to_string());
         }
         Some(parts.join("  ·  "))

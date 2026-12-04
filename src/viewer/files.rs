@@ -124,7 +124,7 @@ impl Viewer {
     fn keep_outgoing(&mut self, next: &Path) {
         let Some(doc) = self.doc.as_ref() else { return };
         let current = self.path.as_deref() == Some(doc.path.as_path()) && matches!(self.status, Status::Ready);
-        if !current || !doc.edits.is_empty() || doc.path == next || doc.modified.is_none() {
+        if !current || doc.edited() || doc.path == next || doc.modified.is_none() {
             return;
         }
         if self.nearby.iter().any(|n| n.path == doc.path) {

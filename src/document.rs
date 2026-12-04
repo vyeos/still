@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::RenderImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Pixel, RgbaImage};
 use rayon::prelude::*;
 
 /// File extensions Glint opens, and lists when stepping through a folder.
@@ -36,10 +36,66 @@ pub enum Edit {
 impl Edit {
     pub fn apply(self, image: &DynamicImage) -> DynamicImage {
         match self {
-            Edit::RotateCw => image.rotate90(),
-            Edit::RotateCcw => image.rotate270(),
+            Edit::RotateCw => rotate_image(image, true),
+            Edit::RotateCcw => rotate_image(image, false),
             Edit::Crop { x, y, w, h } => image.crop_imm(x, y, w, h),
         }
+    }
+
+    /// The edit that undoes this one without the image before it, if there is one.
+    pub fn inverse(self) -> Option<Edit> {
+        match self {
+            Edit::RotateCw => Some(Edit::RotateCcw),
+            Edit::RotateCcw => Some(Edit::RotateCw),
+            Edit::Crop { .. } => None,
+        }
+    }
+}
+
+/// Turns pixels of `channels` samples each a quarter turn, from a `w`×`h`
+/// buffer to an `h`×`w` one, split across cores by output rows.
+fn rotate_samples<T: Copy + Send + Sync>(src: &[T], w: usize, h: usize, channels: usize, clockwise: bool) -> Vec<T> {
+    let Some(&fill) = src.first() else { return Vec::new() };
+    let (out_w, row) = (h, h * channels);
+    let mut out = vec![fill; src.len()];
+    out.par_chunks_mut(row).enumerate().for_each(|(y, dst)| {
+        for x in 0..out_w {
+            // Clockwise, the left column becomes the top row; counter-clockwise, the right one.
+            let (sx, sy) = if clockwise { (y, h - 1 - x) } else { (w - 1 - y, x) };
+            let s = (sy * w + sx) * channels;
+            dst[x * channels..(x + 1) * channels].copy_from_slice(&src[s..s + channels]);
+        }
+    });
+    out
+}
+
+fn rotate_buffer<P>(buffer: &ImageBuffer<P, Vec<P::Subpixel>>, clockwise: bool) -> ImageBuffer<P, Vec<P::Subpixel>>
+where
+    P: Pixel + Send + Sync,
+    P::Subpixel: Send + Sync,
+{
+    let (w, h) = buffer.dimensions();
+    let channels = P::CHANNEL_COUNT as usize;
+    let raw = rotate_samples(buffer.as_raw(), w as usize, h as usize, channels, clockwise);
+    ImageBuffer::from_raw(h, w, raw).expect("a turn keeps the number of samples")
+}
+
+/// A quarter turn of the whole image, in parallel for every pixel layout `image` has.
+pub fn rotate_image(image: &DynamicImage, clockwise: bool) -> DynamicImage {
+    use DynamicImage::*;
+    match image {
+        ImageLuma8(b) => ImageLuma8(rotate_buffer(b, clockwise)),
+        ImageLumaA8(b) => ImageLumaA8(rotate_buffer(b, clockwise)),
+        ImageRgb8(b) => ImageRgb8(rotate_buffer(b, clockwise)),
+        ImageRgba8(b) => ImageRgba8(rotate_buffer(b, clockwise)),
+        ImageLuma16(b) => ImageLuma16(rotate_buffer(b, clockwise)),
+        ImageLumaA16(b) => ImageLumaA16(rotate_buffer(b, clockwise)),
+        ImageRgb16(b) => ImageRgb16(rotate_buffer(b, clockwise)),
+        ImageRgba16(b) => ImageRgba16(rotate_buffer(b, clockwise)),
+        ImageRgb32F(b) => ImageRgb32F(rotate_buffer(b, clockwise)),
+        ImageRgba32F(b) => ImageRgba32F(rotate_buffer(b, clockwise)),
+        other if clockwise => other.rotate90(),
+        other => other.rotate270(),
     }
 }
 
@@ -60,6 +116,28 @@ impl Picture {
 
     pub fn size(&self) -> (u32, u32) {
         (self.image.width(), self.image.height())
+    }
+
+    /// The picture a quarter turn round. The display textures are turned as
+    /// they are (an exact operation) instead of being built again from the
+    /// turned image, and the image and textures turn at the same time.
+    pub fn rotated(&self, clockwise: bool) -> Picture {
+        let (image, levels) = rayon::join(
+            || rotate_image(&self.image, clockwise),
+            || {
+                self.levels
+                    .par_iter()
+                    .map(|level| {
+                        let size = level.size(0);
+                        let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+                        let bytes = level.as_bytes(0).expect("a texture has one frame");
+                        let raw = rotate_samples(bytes, w, h, 4, clockwise);
+                        to_texture(RgbaImage::from_raw(h as u32, w as u32, raw).expect("a turn keeps the size"))
+                    })
+                    .collect()
+            },
+        );
+        Picture { image: Arc::new(image), levels }
     }
 
     /// The smallest texture still at least `device_width` pixels wide.
@@ -401,6 +479,31 @@ mod tests {
         let image = DynamicImage::ImageRgb8(image::RgbImage::new(MAX_TEXTURE * 2 + 10, 4));
         let picture = Picture::new(image);
         assert_eq!(picture.levels[0].size(0).width.0 as u32, MAX_TEXTURE);
+    }
+
+    #[test]
+    fn turns_match_image_crate() {
+        let rgb = DynamicImage::ImageRgb8(image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, 7])));
+        assert_eq!(rotate_image(&rgb, true), rgb.rotate90());
+        assert_eq!(rotate_image(&rgb, false), rgb.rotate270());
+        let deep = DynamicImage::ImageLumaA16(image::ImageBuffer::from_fn(4, 7, |x, y| image::LumaA([x as u16 * 999, y as u16])));
+        assert_eq!(rotate_image(&deep, true), deep.rotate90());
+        assert_eq!(rotate_image(&rotate_image(&deep, false), true), deep);
+    }
+
+    #[test]
+    fn turned_picture_matches_a_rebuilt_one() {
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_fn(400, 200, |x, y| Rgba([x as u8, y as u8, (x ^ y) as u8, 255])));
+        let turned = Picture::new(image.clone()).rotated(true);
+        let rebuilt = Picture::new(image.rotate90());
+        assert_eq!(*turned.image, *rebuilt.image);
+        assert_eq!(turned.levels.len(), rebuilt.levels.len());
+        for (a, b) in turned.levels.iter().zip(&rebuilt.levels) {
+            assert_eq!(a.size(0), b.size(0));
+            assert_eq!(a.as_bytes(0), b.as_bytes(0));
+        }
+        assert_eq!(Edit::RotateCw.inverse(), Some(Edit::RotateCcw));
+        assert_eq!(Edit::Crop { x: 0, y: 0, w: 1, h: 1 }.inverse(), None);
     }
 
     #[test]

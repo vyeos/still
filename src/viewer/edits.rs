@@ -6,8 +6,12 @@ use std::sync::Arc;
 use gpui::*;
 use image::{DynamicImage, ImageFormat};
 
-use super::{Viewer, file_name};
+use super::{Step, Viewer, file_name};
 use crate::document::{self, Edit, Picture};
+
+/// How many crops keep the picture from before them, for an instant undo.
+/// Each costs a full picture of memory; older crops undo by replaying.
+const KEEP_BEFORE: usize = 2;
 
 /// Pixel work done in the background, one job at a time, in order.
 #[derive(Clone, Copy)]
@@ -31,6 +35,11 @@ impl Viewer {
 
     /// Starts the next queued job unless one is running. Each job starts from the
     /// result of the one before it.
+    ///
+    /// The cheapest route is taken for each: a rotation turns the existing
+    /// display textures instead of building new ones; undoing a rotation turns
+    /// back; undoing a crop restores the picture kept from before it. Only an
+    /// old crop whose picture was let go replays the edits from the original.
     fn run_next_job(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -41,19 +50,34 @@ impl Viewer {
         };
         let Some(job) = self.jobs.pop_front() else { return };
         let generation = self.load_gen;
+        let picture = doc.picture.clone();
         let work = match job {
+            Job::Apply(edit @ (Edit::RotateCw | Edit::RotateCcw)) => {
+                cx.background_executor().spawn(async move { picture.rotated(edit == Edit::RotateCw) })
+            }
             Job::Apply(edit) => {
-                let image = doc.picture.image.clone();
-                cx.background_executor().spawn(async move { Picture::new(edit.apply(&image)) })
+                cx.background_executor().spawn(async move { Picture::new(edit.apply(&picture.image)) })
             }
             Job::Undo => {
-                if doc.edits.is_empty() {
+                let Some(step) = doc.history.last() else {
                     self.show_osd("Nothing to undo", cx);
                     return self.run_next_job(cx);
+                };
+                if let Some(before) = step.before.clone() {
+                    self.finish_job(job, before, cx);
+                    return self.run_next_job(cx);
                 }
-                let original = doc.original.clone();
-                let edits = doc.edits[..doc.edits.len() - 1].to_vec();
-                cx.background_executor().spawn(async move { Picture::new(document::replay(&original, &edits)) })
+                match step.edit.inverse() {
+                    Some(inverse) => {
+                        cx.background_executor().spawn(async move { picture.rotated(inverse == Edit::RotateCw) })
+                    }
+                    None => {
+                        let original = doc.original.clone();
+                        let edits: Vec<Edit> = doc.history[..doc.history.len() - 1].iter().map(|s| s.edit).collect();
+                        cx.background_executor()
+                            .spawn(async move { Picture::new(document::replay(&original, &edits)) })
+                    }
+                }
             }
         };
         self.running = Some(cx.spawn(async move |this, cx| {
@@ -73,20 +97,29 @@ impl Viewer {
 
     fn finish_job(&mut self, job: Job, picture: Picture, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_mut() else { return };
+        let old = std::mem::replace(&mut doc.picture, picture);
         let message = match job {
             Job::Apply(edit) => {
-                doc.edits.push(edit);
+                let before = edit.inverse().is_none().then(|| old.clone());
+                doc.history.push(Step { edit, before });
+                // Keep the pictures from before the latest few crops only.
+                let mut kept = 0;
+                for step in doc.history.iter_mut().rev().filter(|s| s.before.is_some()) {
+                    kept += 1;
+                    if kept > KEEP_BEFORE {
+                        step.before = None;
+                    }
+                }
                 match edit {
                     Edit::RotateCw | Edit::RotateCcw => None,
                     Edit::Crop { w, h, .. } => Some(format!("Cropped to {w}×{h}")),
                 }
             }
             Job::Undo => {
-                doc.edits.pop();
+                doc.history.pop();
                 Some("Undone".to_string())
             }
         };
-        let old = std::mem::replace(&mut doc.picture, picture);
         let before = (old.image.width() as f32, old.image.height() as f32);
         self.retired.extend(old.levels);
         // A rotation while cropping turns the crop rectangle with the image.
@@ -165,7 +198,7 @@ impl Viewer {
             return;
         }
         doc.original = image;
-        doc.edits.clear();
+        doc.history.clear();
         doc.format = ImageFormat::from_path(&path).ok();
         doc.bytes = bytes;
         doc.path = path.clone();

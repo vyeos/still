@@ -124,7 +124,7 @@ impl Viewer {
         let fit_mode = self.zoom.is_none();
         let index = self.file_index().filter(|_| self.files.len() > 1);
         let browsable = index.is_some();
-        let edited = self.doc.as_ref().is_some_and(|d| !d.edits.is_empty());
+        let edited = self.doc.as_ref().is_some_and(|d| d.edited());
 
         div()
             .flex_none()
