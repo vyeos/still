@@ -1,0 +1,101 @@
+<p align="center"><img src="assets/brand/logo.svg" width="96" alt="Glint logo"></p>
+
+# Glint
+
+A minimal, fast image viewer for the desktop, written in Rust with
+[GPUI](https://gpui.rs). Runs on Windows, macOS and Linux.
+
+<p align="center">
+  <img src="docs/screenshots/viewing.png" alt="Glint showing a dusk landscape, with its dimensions in the title bar and the controls below" width="900">
+</p>
+
+## Features
+
+| Feature | Details |
+| --- | --- |
+| Open | File picker, `glint photo.jpg`, Open with. Left and Right step through the folder. |
+| Formats | PNG, JPEG, GIF, WebP, BMP, TIFF, ICO. Camera rotation (EXIF) is applied. |
+| Zoom | Fit to window, actual size, keyboard steps up to 3200%, wheel zoom at the pointer, drag to pan |
+| Rotate | 90° either way |
+| Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
+| Details | Dimensions, format and file size in the title bar; the crop size while cropping |
+| Save | Edits never touch the original until you save: **Save a copy** writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO) |
+| Undo | Every rotate and crop, back to the original |
+| Shortcuts | Press `?` in the app for the full list |
+
+<p align="center">
+  <img src="docs/screenshots/crop.png" alt="Cropping at 16:9: the frame and handles over the landscape, with the aspect ratios and crop size below" width="900">
+</p>
+
+## Shortcuts
+
+On macOS, Ctrl is ⌘.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl O` | Open file |
+| `←` `→` | Previous / next image in the folder |
+| `+` `-` / wheel | Zoom in / out |
+| `0` / `1` | Fit to window / actual size (double-click toggles) |
+| `R` / `Shift R` | Rotate right / left |
+| `C` | Crop: drag to move, resize or redraw the frame |
+| `A` / `X` | While cropping: next aspect ratio / portrait or landscape |
+| `Enter` / `Esc` | Apply / cancel the crop |
+| `Ctrl Z` | Undo |
+| `Ctrl S` | Save a copy |
+| `F` / `F11` | Full screen |
+| `?` | All shortcuts |
+
+Large images open in the background and are shown from a set of
+pre-scaled copies, so a 50-megapixel photo in a small window draws as fast
+as a small one. Rotating and cropping work on the full-resolution image.
+
+## Install
+
+Download the installer for your system from the
+[latest release](https://github.com/vyeos/glint/releases/latest):
+
+| System | Download | |
+| --- | --- | --- |
+| Windows (x64) | [glint-windows-x64-setup.exe](https://github.com/vyeos/glint/releases/latest/download/glint-windows-x64-setup.exe) | Run it. No admin rights needed. |
+| macOS (Apple Silicon and Intel) | [glint-macos.dmg](https://github.com/vyeos/glint/releases/latest/download/glint-macos.dmg) | Open it and drag Glint to Applications. |
+| Ubuntu, Debian | [glint-linux-x64.deb](https://github.com/vyeos/glint/releases/latest/download/glint-linux-x64.deb) | `sudo apt install ./glint-linux-x64.deb` |
+| Fedora, openSUSE | [glint-linux-x64.rpm](https://github.com/vyeos/glint/releases/latest/download/glint-linux-x64.rpm) | `sudo dnf install ./glint-linux-x64.rpm` |
+
+Or from a terminal (run again to update):
+
+```powershell
+irm https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.ps1 | iex
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vyeos/glint/main/scripts/install.sh | sh
+```
+
+The macOS app isn't notarized, so the first time, open **System Settings →
+Privacy & Security** and click **Open Anyway** next to Glint (the terminal
+install skips this).
+
+## Build
+
+```sh
+cargo run --release -- path/to/photo.jpg
+```
+
+Linux needs GPUI's usual X11/Wayland development packages; see
+[`release.yml`](.github/workflows/release.yml). The screenshots use an image
+from `cargo run --release --example make_demo_image -- dusk.jpg`.
+
+## Status
+
+Windows is the platform Glint is developed and tested on. The macOS and Linux
+builds run in CI but haven't had much real-world use yet; issues welcome.
+
+[DESIGN.md](docs/DESIGN.md) has the design rules and
+[RELEASE.md](docs/RELEASE.md) how releases are built. Glint shares its design
+with [Ember](https://github.com/vyeos/ember), the video player.
+
+Glint is MIT licensed, and its icons are its own. It bundles
+[Barlow Semi Condensed](https://github.com/jpt/barlow) and
+[Azeret Mono](https://github.com/displaay/azeret), both under the SIL Open Font
+License (see `assets/fonts`).
