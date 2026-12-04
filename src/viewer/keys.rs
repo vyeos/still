@@ -23,6 +23,7 @@ actions!(
         ToggleFullscreen,
         Escape,
         ToggleHelp,
+        ToggleSettings,
         Quit,
     ]
 );
@@ -30,6 +31,7 @@ actions!(
 pub const OPEN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd O" } else { "Ctrl O" };
 pub const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctrl S" };
 pub const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
+pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
 
 /// (key, description) pairs shown in the shortcuts panel, grouped.
 pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
@@ -60,6 +62,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Double-click", "Fit / actual size"),
             ("F / F11", "Full screen"),
             ("?", "This panel"),
+            (SETTINGS_KEYS, "Theme and updates"),
         ],
     ),
 ];
@@ -96,6 +99,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("shift-/", ToggleHelp, ctx),
         KeyBinding::new("?", ToggleHelp, ctx),
+        KeyBinding::new("secondary-,", ToggleSettings, ctx),
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-w", Quit, None),
     ]);

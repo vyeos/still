@@ -1,12 +1,14 @@
-//! The title bar: brand mark, file name and details, Open and Help, and the
-//! window controls where the system doesn't draw them.
+//! The title bar: brand mark, file name and details, the update button when
+//! there is one, Open, Help and Settings, and the window controls where the
+//! system doesn't draw them.
 
 use gpui::{prelude::*, *};
 
 use super::widgets::{brand_mark, icon_button, tip};
+use crate::family;
 use crate::theme::{self, MONO_FONT};
 use crate::viewer::Viewer;
-use crate::viewer::keys::OPEN_KEYS;
+use crate::viewer::keys::{OPEN_KEYS, SETTINGS_KEYS};
 
 impl Viewer {
     pub(crate) fn render_titlebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -45,7 +47,7 @@ impl Viewer {
                         .path(format!("icons/{icon}.svg"))
                         .size(px(16.))
                         .text_color(theme::text_muted())
-                        .group_hover(id, |s| s.text_color(gpui::white())),
+                        .group_hover(id, move |s| s.text_color(if close { gpui::white() } else { theme::text() })),
                 )
         };
 
@@ -88,6 +90,9 @@ impl Viewer {
                     .items_center()
                     .gap(px(2.))
                     .pr(px(8.))
+                    .when_some(family::panel::update_button(&self.settings, cx), |d, button| {
+                        d.child(div().mr(px(6.)).child(button))
+                    })
                     .child(
                         icon_button("tb-open", "folder", false, true)
                             .occlude()
@@ -99,6 +104,12 @@ impl Viewer {
                             .occlude()
                             .tooltip(tip("Keyboard shortcuts", Some("?")))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx))),
+                    )
+                    .child(
+                        icon_button("tb-settings", "settings", self.settings_open, true)
+                            .occlude()
+                            .tooltip(tip("Theme and updates", Some(SETTINGS_KEYS)))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(cx))),
                     ),
             )
             .when(own_buttons, |d| {

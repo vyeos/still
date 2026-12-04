@@ -93,6 +93,7 @@ impl Viewer {
             .when_some(self.osd.clone(), |d, text| d.child(widgets::osd(text, self.osd_gen)))
             .when(fullscreen, |d| d.child(self.render_overlay(window, cx)))
             .when(self.help, |d| d.child(self.render_help(cx)))
+            .when(self.settings_open, |d| d.child(self.settings.clone()))
     }
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

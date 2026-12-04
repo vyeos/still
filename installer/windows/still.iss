@@ -133,8 +133,16 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
 
 [Run]
 Filename: "{app}\still.exe"; Description: "Open Still"; Flags: nowait postinstall skipifsilent
+; After an update the app started (silently, with /RELAUNCH=1), start the new version.
+Filename: "{app}\still.exe"; Flags: nowait runasoriginaluser; Check: ShouldRelaunch
 
 [Code]
+// The app passes /RELAUNCH=1 when it installs an update (src/family/update.rs).
+function ShouldRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
+
 function PathKey(var Root: Integer): String;
 begin
   if IsAdminInstallMode then begin

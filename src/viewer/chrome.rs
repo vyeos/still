@@ -11,10 +11,12 @@ const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 const OSD_FOR: Duration = Duration::from_millis(1200);
 
 impl Viewer {
-    /// Closes the topmost thing: help, then crop mode, then full screen.
+    /// Closes the topmost thing: help or settings, then crop mode, then full screen.
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.help {
             self.help = false;
+        } else if self.settings_open {
+            self.settings_open = false;
         } else if self.crop.is_some() {
             self.crop = None;
             self.drag = None;
@@ -26,6 +28,18 @@ impl Viewer {
 
     pub(crate) fn toggle_help(&mut self, cx: &mut Context<Self>) {
         self.help = !self.help;
+        self.settings_open = false;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = !self.settings_open;
+        self.help = false;
+        cx.notify();
+    }
+
+    pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = false;
         cx.notify();
     }
 
@@ -68,6 +82,7 @@ impl Viewer {
                 let idle = viewer.fullscreen
                     && !viewer.controls_hovered
                     && !viewer.help
+                    && !viewer.settings_open
                     && viewer.drag.is_none()
                     && viewer.crop.is_none();
                 if idle && viewer.chrome_visible {

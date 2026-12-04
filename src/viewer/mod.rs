@@ -8,7 +8,7 @@
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zoom stops, zooming around a point
 //! - [`pointer`]: clicks, drags and the wheel
-//! - [`chrome`]: the on-screen message, full-screen bars, help and Escape
+//! - [`chrome`]: the on-screen message, full-screen bars, help, settings and Escape
 
 mod chrome;
 pub mod crop_mode;
@@ -30,6 +30,7 @@ use image::{DynamicImage, ImageFormat};
 
 use crate::crop::{Handle, Rect};
 use crate::document::{Decoded, Edit, Picture};
+use crate::family::panel::{Closed, Settings};
 
 pub use crop_mode::CropState;
 pub use edits::Job;
@@ -122,6 +123,10 @@ pub struct Viewer {
     pub(crate) crop_hover: Option<Handle>,
 
     pub(crate) help: bool,
+    /// Theme and updates (shared with Reel and Leaf, see [`crate::family`]).
+    pub(crate) settings: Entity<Settings>,
+    pub(crate) settings_open: bool,
+    _settings_events: [Subscription; 2],
     pub(crate) osd: Option<SharedString>,
     pub(crate) osd_gen: usize,
     pub(crate) osd_task: Option<Task<()>>,
@@ -136,6 +141,12 @@ pub struct Viewer {
 
 impl Viewer {
     pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let settings = cx.new(|cx| Settings::new(&crate::APP, cx));
+        let settings_events = [
+            cx.subscribe(&settings, |this, _, _: &Closed, cx| this.close_settings(cx)),
+            // The title bar shows the update button.
+            cx.observe(&settings, |_, _, cx| cx.notify()),
+        ];
         let mut viewer = Self {
             focus_handle: cx.focus_handle(),
             title: SharedString::default(),
@@ -161,6 +172,9 @@ impl Viewer {
             crop: None,
             crop_hover: None,
             help: false,
+            settings,
+            settings_open: false,
+            _settings_events: settings_events,
             osd: None,
             osd_gen: 0,
             osd_task: None,

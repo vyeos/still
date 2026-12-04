@@ -22,6 +22,8 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Save | Edits never touch the original until you save: **Save a copy** writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO) |
 | Undo | Every rotate and crop, back to the original |
 | Shortcuts | Press `?` in the app for the full list |
+| Themes | Charcoal, Midnight, Graphite or the light Paper, in any accent, for all three apps or just this one (`Ctrl ,`). A saved theme shows up in Still, Reel and Leaf; export it as a `.theme` file to share, or import one you're sent |
+| Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
 
 <p align="center">
   <img src="docs/screenshots/crop.png" alt="Cropping at 16:9: the frame and handles over the landscape, with the aspect ratios and crop size below" width="900">

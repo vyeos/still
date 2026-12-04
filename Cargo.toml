@@ -1,6 +1,6 @@
 [package]
 name = "still"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Still: a minimal, fast image viewer"
 license = "MIT"
@@ -12,6 +12,8 @@ flume = { version = "0.11", default-features = false, features = ["async"] }
 gpui = "0.2.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "rayon"] }
 rayon = "1"
+# Checks downloaded updates against the release's SHA256SUMS (src/family/update.rs).
+sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

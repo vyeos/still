@@ -4,7 +4,8 @@
 //! - [`ui`]: drawing the window, one file per region, plus shared widgets
 //! - [`document`]: decoding, display textures, edits and saving (no UI)
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
-//! - [`theme`]: colors and fonts
+//! - [`theme`]: colors and fonts, from the theme in use
+//! - [`family`]: what Still shares with Reel and Leaf: themes, updates, the Settings panel
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
 //! - [`assets`]: embedded icons and fonts
 
@@ -14,6 +15,7 @@
 mod assets;
 mod crop;
 mod document;
+mod family;
 mod platform;
 mod theme;
 mod ui;
@@ -28,6 +30,10 @@ use gpui::{
 
 use crate::assets::Assets;
 use crate::viewer::Viewer;
+
+/// Still as the shared code ([`family`]) knows it.
+pub static APP: family::AppInfo =
+    family::AppInfo { name: "Still", slug: "still", repo: "vyeos/still", accent: theme::ACCENT };
 
 fn main() {
     let initial = std::env::args_os().nth(1).map(PathBuf::from);

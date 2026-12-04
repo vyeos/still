@@ -148,6 +148,29 @@ the same idea as Leaf's `render_generation`.
 The file on disk is never changed: Save writes a copy, after which the copy
 is the original and the history starts again.
 
+## Shared code: `src/family`
+
+Themes, updates and the Settings panel are the same in Still, Reel and Leaf.
+They live in `src/family/`, a folder copied, not linked, between the three
+repositories so each one still builds on its own. Change it in one app and
+copy the folder to the other two; nothing in it names the app, which passes
+itself in as `family::AppInfo` (`main.rs`).
+
+- `palette.rs`: the colors a theme sets, the built-in themes, the `.theme`
+  format, and `Look`, the colors the UI draws with. `theme.rs` reads the
+  current `Look` from a thread-local on every call, so a theme change is a
+  `set_look` plus a redraw.
+- `themes.rs`: the shared folder (`%APPDATA%\vyeos`,
+  `~/Library/Application Support/vyeos`, `~/.config/vyeos`), with saved
+  themes in `themes/`, the all-apps choice in `theme.txt` and each app's own
+  in `apps/<app>.txt`. Files are written through a rename, and a timer
+  compares their timestamps, so a theme picked in one app reaches the others
+  within a couple of seconds.
+- `update.rs`: release checks, downloads and installs (see RELEASE.md).
+- `panel.rs`: the Settings panel (a GPUI view the app shows like its
+  shortcuts panel) and the title bar's update button. It draws with plain
+  GPUI and `theme::*`, not the app's widgets, so it stays the same code.
+
 ## Patterns all three share
 
 - **Nothing slow on the UI thread.** File reads, folder listings, decoding,

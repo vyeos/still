@@ -26,7 +26,7 @@ use crate::theme::{self, UI_FONT};
 use crate::viewer::Viewer;
 use crate::viewer::keys::{
     ApplyCrop, CycleAspect, Escape, Next, Open, Prev, RotateCcw, RotateCw, Save, SwapAspect, ToggleCrop,
-    ToggleFullscreen, ToggleHelp, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
 impl Render for Viewer {
@@ -66,6 +66,7 @@ impl Render for Viewer {
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
+            .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
                     this.open(path.clone(), cx);
