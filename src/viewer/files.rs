@@ -1,16 +1,42 @@
 //! Opening files and stepping through the images in their folder.
+//!
+//! Stepping is made instant by decoding ahead: once an image is shown, the
+//! next one in the direction of travel and the one behind are decoded in the
+//! background and kept in [`Viewer::nearby`]. The image being left is kept
+//! there too (if unedited), so stepping back costs nothing. Anything that is
+//! no longer a neighbour is dropped, which bounds the memory to two images.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use anyhow::Result;
 use gpui::*;
 
 use super::{Doc, Status, Viewer, file_name};
-use crate::document;
+use crate::document::{self, Decoded, Picture};
+
+/// Images larger than this are not decoded ahead (each one costs about 8 bytes
+/// a pixel for the pixels and display textures together); they load when opened.
+const AHEAD_MAX_PIXELS: u64 = 36_000_000;
+
+/// An image near the open one, decoded or being decoded.
+pub struct Nearby {
+    pub path: PathBuf,
+    state: Ahead,
+}
+
+enum Ahead {
+    /// Dropping the task cancels the decode.
+    Decoding { _task: Task<()> },
+    Done(Result<Decoded>),
+}
 
 impl Viewer {
-    /// Opens `path`, decoding it in the background. The previous image stays on
-    /// screen until the new one is ready, so stepping through a folder doesn't flash.
+    /// Opens `path`, decoding it in the background unless it was decoded ahead.
+    /// The previous image stays on screen until the new one is ready, so
+    /// stepping through a folder doesn't flash.
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.keep_outgoing(&path);
         self.title = file_name(&path).into();
         self.path = Some(path.clone());
         self.status = Status::Loading;
@@ -20,11 +46,34 @@ impl Viewer {
         self.jobs.clear();
         self.running = None;
         self.load_gen += 1;
-        let generation = self.load_gen;
+        self.awaiting = None;
+        self._load = None;
         if self.files.iter().all(|p| p != &path) {
-            self.files = document::siblings(&path);
+            self.list_folder(&path, cx);
         }
 
+        if let Some(index) = self.nearby.iter().position(|n| n.path == path) {
+            match &self.nearby[index].state {
+                Ahead::Decoding { .. } => {
+                    // Already on its way: take it when it lands.
+                    self.awaiting = Some(self.load_gen);
+                    cx.notify();
+                    return;
+                }
+                Ahead::Done(Ok(decoded)) if decoded.modified != document::modified(&path) => {
+                    // Changed on disk since: decode again below.
+                    let stale = self.nearby.remove(index);
+                    self.retire_nearby(stale);
+                }
+                Ahead::Done(_) => {
+                    let Ahead::Done(result) = self.nearby.remove(index).state else { unreachable!() };
+                    self.finish_load(path, result, cx);
+                    return;
+                }
+            }
+        }
+
+        let generation = self.load_gen;
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move { document::decode(&path) }
@@ -32,34 +81,170 @@ impl Viewer {
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |viewer, cx| {
-                if viewer.load_gen != generation {
-                    return;
+                if viewer.load_gen == generation {
+                    viewer.finish_load(path, result, cx);
                 }
-                match result {
-                    Ok(decoded) => {
-                        viewer.set_doc(Some(Doc::new(path, decoded.picture, decoded.format, decoded.bytes)));
-                        viewer.status = Status::Ready;
-                    }
-                    Err(err) => {
-                        viewer.set_doc(None);
-                        viewer.status = Status::Error(err.to_string());
-                    }
-                }
-                cx.notify();
             })
             .ok();
         }));
         cx.notify();
     }
 
+    /// Shows a decoded file (or why it couldn't be), then decodes its neighbours.
+    fn finish_load(&mut self, path: PathBuf, result: Result<Decoded>, cx: &mut Context<Self>) {
+        match result {
+            Ok(decoded) => {
+                self.set_doc(Some(Doc::new(path, decoded)));
+                self.status = Status::Ready;
+            }
+            Err(err) => {
+                self.set_doc(None);
+                self.status = Status::Error(err.to_string());
+            }
+        }
+        self.decode_nearby(cx);
+        cx.notify();
+    }
+
     fn set_doc(&mut self, doc: Option<Doc>) {
         if let Some(old) = self.doc.take() {
-            self.retired.extend(old.picture.levels);
+            // Kept nearby: its textures stay uploaded for when it comes back.
+            if !self.nearby_holds(&old.picture) {
+                self.retired.extend(old.picture.levels);
+            }
         }
         self.doc = doc;
         self.crop = None;
         self.zoom = None;
         self.pan = (0., 0.);
+    }
+
+    /// Before leaving the shown image for `next`, keeps it nearby if it still
+    /// matches its file, so stepping back shows it at once.
+    fn keep_outgoing(&mut self, next: &Path) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        let current = self.path.as_deref() == Some(doc.path.as_path()) && matches!(self.status, Status::Ready);
+        if !current || !doc.edits.is_empty() || doc.path == next || doc.modified.is_none() {
+            return;
+        }
+        if self.nearby.iter().any(|n| n.path == doc.path) {
+            return;
+        }
+        let decoded = Decoded {
+            picture: doc.picture.clone(),
+            format: doc.format,
+            bytes: doc.bytes,
+            modified: doc.modified,
+        };
+        self.nearby.push(Nearby { path: doc.path.clone(), state: Ahead::Done(Ok(decoded)) });
+    }
+
+    /// The neighbours to have ready: the next one in the direction of travel
+    /// first, then the one behind.
+    fn wanted_nearby(&self) -> Vec<PathBuf> {
+        let len = self.files.len() as isize;
+        let Some(index) = self.file_index().filter(|_| len > 1) else { return Vec::new() };
+        let mut wanted: Vec<PathBuf> = Vec::new();
+        for step in [self.direction, -self.direction] {
+            let path = &self.files[(index as isize + step).rem_euclid(len) as usize];
+            if Some(path.as_path()) != self.path.as_deref() && !wanted.contains(path) {
+                wanted.push(path.clone());
+            }
+        }
+        wanted
+    }
+
+    /// Drops what is no longer a neighbour and starts decoding the neighbours
+    /// that aren't ready yet.
+    fn decode_nearby(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.wanted_nearby();
+        for entry in std::mem::take(&mut self.nearby) {
+            if wanted.contains(&entry.path) {
+                self.nearby.push(entry);
+            } else {
+                self.retire_nearby(entry);
+            }
+        }
+        for path in wanted {
+            if self.nearby.iter().any(|n| n.path == path) {
+                continue;
+            }
+            let work = cx.background_executor().spawn({
+                let path = path.clone();
+                async move { document::decode_ahead(&path, AHEAD_MAX_PIXELS) }
+            });
+            let task = cx.spawn({
+                let path = path.clone();
+                async move |this, cx| {
+                    let result = work.await;
+                    this.update(cx, |viewer, cx| viewer.decoded_ahead(path, result, cx)).ok();
+                }
+            });
+            self.nearby.push(Nearby { path, state: Ahead::Decoding { _task: task } });
+        }
+    }
+
+    /// A decode ahead finished: show it if it is the file being opened, else keep it.
+    fn decoded_ahead(&mut self, path: PathBuf, result: Option<Result<Decoded>>, cx: &mut Context<Self>) {
+        let Some(index) = self.nearby.iter().position(|n| n.path == path) else { return };
+        let waited_for = self.awaiting == Some(self.load_gen) && self.path.as_ref() == Some(&path);
+        match result {
+            Some(result) if waited_for => {
+                self.nearby.remove(index);
+                self.awaiting = None;
+                self.finish_load(path, result, cx);
+            }
+            Some(result) => self.nearby[index].state = Ahead::Done(result),
+            // Too large to decode ahead.
+            None => {
+                self.nearby.remove(index);
+                if waited_for {
+                    self.open(path, cx);
+                }
+            }
+        }
+    }
+
+    /// Whether `picture` (by its textures) is kept nearby.
+    fn nearby_holds(&self, picture: &Picture) -> bool {
+        self.nearby.iter().any(|n| match &n.state {
+            Ahead::Done(Ok(decoded)) => Arc::ptr_eq(&decoded.picture.levels[0], &picture.levels[0]),
+            _ => false,
+        })
+    }
+
+    /// Lets go of a nearby image, freeing its textures if they were ever shown.
+    fn retire_nearby(&mut self, entry: Nearby) {
+        if let Ahead::Done(Ok(decoded)) = entry.state {
+            let shown = self.doc.as_ref().is_some_and(|d| Arc::ptr_eq(&d.picture.levels[0], &decoded.picture.levels[0]));
+            if !shown {
+                self.retired.extend(decoded.picture.levels);
+            }
+        }
+    }
+
+    /// Lists the images in `path`'s folder in the background (a big folder can
+    /// take a while); until then the folder is just this one file.
+    pub(crate) fn list_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.files = vec![path.to_path_buf()];
+        let task = cx.background_executor().spawn({
+            let path = path.to_path_buf();
+            async move { document::siblings(&path) }
+        });
+        self._listing = Some(cx.spawn(async move |this, cx| {
+            let files = task.await;
+            this.update(cx, |viewer, cx| {
+                let still_here = viewer.path.as_ref().is_some_and(|p| files.contains(p));
+                if still_here {
+                    viewer.files = files;
+                    if matches!(viewer.status, Status::Ready | Status::Error(_)) {
+                        viewer.decode_nearby(cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
     }
 
     pub(crate) fn prompt_open(&mut self, cx: &mut Context<Self>) {
@@ -79,13 +264,9 @@ impl Viewer {
         .detach();
     }
 
-    /// The path being shown or loaded.
-    fn current_path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
+    /// Where the shown (or loading) file is in its folder.
     pub(crate) fn file_index(&self) -> Option<usize> {
-        let path = self.current_path()?;
+        let path = self.path.as_deref()?;
         self.files.iter().position(|p| p == path)
     }
 
@@ -98,6 +279,7 @@ impl Viewer {
         let len = self.files.len() as isize;
         let next = (index as isize + direction).rem_euclid(len) as usize;
         let path = self.files[next].clone();
+        self.direction = direction;
         self.open(path, cx);
     }
 }

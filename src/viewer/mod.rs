@@ -23,16 +23,17 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use gpui::*;
 use image::{DynamicImage, ImageFormat};
 
 use crate::crop::{Handle, Rect};
-use crate::document::{Edit, Picture};
+use crate::document::{Decoded, Edit, Picture};
 
 pub use crop_mode::CropState;
 pub use edits::Job;
+pub use files::Nearby;
 pub use keys::{Quit, bind_keys};
 
 pub enum Status {
@@ -51,11 +52,15 @@ pub struct Doc {
     pub edits: Vec<Edit>,
     pub format: Option<ImageFormat>,
     pub bytes: u64,
+    /// When the file was written, as of the decode; `None` once the pixels may
+    /// differ from the file (after saving through a lossy format).
+    pub modified: Option<SystemTime>,
 }
 
 impl Doc {
-    fn new(path: PathBuf, picture: Picture, format: Option<ImageFormat>, bytes: u64) -> Self {
-        Self { path, original: picture.image.clone(), picture, edits: Vec::new(), format, bytes }
+    fn new(path: PathBuf, decoded: Decoded) -> Self {
+        let Decoded { picture, format, bytes, modified } = decoded;
+        Self { path, original: picture.image.clone(), picture, edits: Vec::new(), format, bytes, modified }
     }
 }
 
@@ -80,6 +85,14 @@ pub struct Viewer {
     pub(crate) path: Option<PathBuf>,
     pub(crate) load_gen: usize,
     pub(crate) _load: Option<Task<()>>,
+    pub(crate) _listing: Option<Task<()>>,
+    /// The images either side of the open one, decoded ahead so Left / Right is instant.
+    pub(crate) nearby: Vec<Nearby>,
+    /// Set while the open file is still being decoded ahead: its result is adopted
+    /// when it lands, if this still matches `load_gen`.
+    pub(crate) awaiting: Option<usize>,
+    /// The last step through the folder (`1` or `-1`), decoded ahead first.
+    pub(crate) direction: isize,
     pub(crate) jobs: VecDeque<Job>,
     pub(crate) running: Option<Task<()>>,
     pub(crate) saving: bool,
@@ -121,6 +134,10 @@ impl Viewer {
             path: None,
             load_gen: 0,
             _load: None,
+            _listing: None,
+            nearby: Vec::new(),
+            awaiting: None,
+            direction: 1,
             jobs: VecDeque::new(),
             running: None,
             saving: false,

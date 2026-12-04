@@ -169,8 +169,11 @@ impl Viewer {
         doc.format = ImageFormat::from_path(&path).ok();
         doc.bytes = bytes;
         doc.path = path.clone();
+        // A lossy format means the file holds slightly different pixels than the
+        // screen: never keep this copy around as if it were the file's.
+        doc.modified = None;
         self.title = file_name(&path).into();
-        self.files = document::siblings(&path);
-        self.path = Some(path);
+        self.path = Some(path.clone());
+        self.list_folder(&path, cx);
     }
 }

@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::RenderImage;
@@ -76,11 +77,26 @@ pub struct Decoded {
     pub picture: Picture,
     pub format: Option<ImageFormat>,
     pub bytes: u64,
+    /// When the file was last written, to tell whether a decoded copy is stale.
+    pub modified: Option<SystemTime>,
+}
+
+/// When `path` was last written, if the system says.
+pub fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Decodes an image ahead of time, unless it has more than `max_pixels`
+/// (or its size can't be read): `None` leaves it for when it is opened.
+pub fn decode_ahead(path: &Path, max_pixels: u64) -> Option<Result<Decoded>> {
+    let (w, h) = ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+    (w as u64 * h as u64 <= max_pixels).then(|| decode(path))
 }
 
 /// Reads an image, turned upright according to its EXIF orientation.
 pub fn decode(path: &Path) -> Result<Decoded> {
-    let bytes = std::fs::metadata(path).with_context(|| "The file can't be read.".to_string())?.len();
+    let metadata = std::fs::metadata(path).context("The file can't be read.")?;
+    let (bytes, modified) = (metadata.len(), metadata.modified().ok());
     let mut reader = ImageReader::open(path)
         .context("The file can't be read.")?
         .with_guessed_format()
@@ -94,7 +110,7 @@ pub fn decode(path: &Path) -> Result<Decoded> {
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).map_err(describe)?;
     image.apply_orientation(orientation);
-    Ok(Decoded { picture: Picture::new(image), format, bytes })
+    Ok(Decoded { picture: Picture::new(image), format, bytes, modified })
 }
 
 fn describe(err: image::ImageError) -> anyhow::Error {
