@@ -91,8 +91,9 @@ from `cargo run --release --example make_demo_image -- dusk.jpg`.
 Windows is the platform Glint is developed and tested on. The macOS and Linux
 builds run in CI but haven't had much real-world use yet; issues welcome.
 
-[DESIGN.md](docs/DESIGN.md) has the design rules and
-[RELEASE.md](docs/RELEASE.md) how releases are built. Glint shares its design
+[DESIGN.md](docs/DESIGN.md) has the design rules,
+[ARCHITECTURE.md](docs/ARCHITECTURE.md) how the code is laid out and what
+keeps it fast, and [RELEASE.md](docs/RELEASE.md) how releases are built. Glint shares its design
 with [Ember](https://github.com/vyeos/ember), the video player.
 
 Glint is MIT licensed, and its icons are its own. It bundles
