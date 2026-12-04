@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Glint: a picture frame drawn as crop corners, with a four-point glint
+       catching the light at its upper right. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#23262e"/>
+      <stop offset="1" stop-color="#111317"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="164" cy="98" r="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#55b4d4" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#55b4d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="star" x1="110" y1="160" x2="210" y2="40" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2f7f9e"/>
+      <stop offset="0.55" stop-color="#55b4d4"/>
+      <stop offset="1" stop-color="#bfeaf7"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#ffffff" stroke-opacity="0.07"/>
+  <circle cx="164" cy="98" r="110" fill="url(#glow)"/>
+
+  <!-- Crop corners framing the picture. -->
+  <path d="M60 104V60h44M196 152v44h-44M60 152v44h44" fill="none" stroke="#a2a8b5" stroke-width="10" stroke-linecap="square"/>
+  <!-- Horizon line inside the frame. -->
+  <path d="M84 172l28-28 18 18 14-14 28 28" fill="none" stroke="#6b7280" stroke-width="7" stroke-linecap="square" stroke-linejoin="miter"/>
+
+  <!-- The glint. -->
+  <path fill="url(#star)" d="M170 30C173.5 64 190 80.5 224 84C190 87.5 173.5 104 170 138C166.5 104 150 87.5 116 84C150 80.5 166.5 64 170 30Z"/>
+  <circle cx="170" cy="84" r="9" fill="#eaf8fd"/>
+</svg>

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Glint
+GenericName=Image Viewer
+Comment=A minimal, fast image viewer
+Exec=glint %f
+Icon=glint
+Terminal=false
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/x-icon;image/vnd.microsoft.icon;
+StartupWMClass=glint
