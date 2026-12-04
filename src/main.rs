@@ -12,6 +12,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod assets;
+mod crop;
+mod document;
 mod platform;
 mod theme;
 mod ui;
