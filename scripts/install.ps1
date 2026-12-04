@@ -21,7 +21,7 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # Invoke-WebRequest is far slower with the progress bar
 
 $repo = "vyeos/still"
-$uninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\{CAB23E80-E27F-4BBA-A717-12FDA49E9636}_is1"
+$uninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\{5CCB527B-C241-4AC4-9CD8-0027C2643F90}_is1"
 
 function Get-UninstallEntry {
     foreach ($root in "HKCU:", "HKLM:") {
