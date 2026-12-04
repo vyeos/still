@@ -1,3 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">
-  <path d="M12 1.5C12.6 7.6 16.4 11.4 22.5 12C16.4 12.6 12.6 16.4 12 22.5C11.4 16.4 7.6 12.6 1.5 12C7.6 11.4 11.4 7.6 12 1.5Z"/>
+  <g transform="matrix(0.136364 0 0 0.136364 -5.4545 -6)">
+  <path d="M76 132A52 52 0 0 1 180 132Z"/>
+  <rect x="52" y="146" width="152" height="14"/>
+  <rect x="84" y="172" width="88" height="12" fill-opacity="0.55"/>
+  </g>
 </svg>
