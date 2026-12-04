@@ -1,13 +1,14 @@
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{prelude::*, *};
-use image::ImageFormat;
+use image::{DynamicImage, ImageFormat};
 
-use crate::document::{self, Picture};
+use crate::document::{self, Edit, Picture};
 use crate::theme::{self, MONO_FONT, UI_FONT};
 use crate::ui::{self, brand_mark, ghost_button, icon_button, kbd, label, primary_button, tip};
 
@@ -21,6 +22,10 @@ actions!(
         ZoomOut,
         ZoomFit,
         ZoomActual,
+        RotateCw,
+        RotateCcw,
+        Undo,
+        Save,
         ToggleFullscreen,
         Escape,
         ToggleHelp,
@@ -29,6 +34,8 @@ actions!(
 );
 
 const OPEN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd O" } else { "Ctrl O" };
+const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctrl S" };
+const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
 const FORMATS: &str = "PNG  JPEG  GIF  WEBP  BMP  TIFF  ICO";
 
 /// Zoom stops for the keyboard and buttons, in device pixels per image pixel.
@@ -42,7 +49,11 @@ const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 
 /// (key, description) pairs shown in the shortcuts panel, grouped.
 const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
-    ("Browse", &[("Left / Right", "Previous / next image"), (OPEN_KEYS, "Open file")]),
+    (
+        "Browse",
+        &[("Left / Right", "Previous / next image"), (OPEN_KEYS, "Open file"), (SAVE_KEYS, "Save a copy")],
+    ),
+    ("Edit", &[("R / Shift R", "Rotate right / left"), (UNDO_KEYS, "Undo")]),
     (
         "View",
         &[
@@ -75,6 +86,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("0", ZoomFit, ctx),
         KeyBinding::new("secondary-0", ZoomFit, ctx),
         KeyBinding::new("1", ZoomActual, ctx),
+        KeyBinding::new("r", RotateCw, ctx),
+        KeyBinding::new("shift-r", RotateCcw, ctx),
+        KeyBinding::new("secondary-z", Undo, ctx),
+        KeyBinding::new("secondary-s", Save, ctx),
+        KeyBinding::new("secondary-shift-s", Save, ctx),
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
         KeyBinding::new("alt-enter", ToggleFullscreen, ctx),
@@ -96,9 +112,25 @@ enum Status {
 /// The image on screen and what is known about its file.
 struct Doc {
     path: PathBuf,
+    /// The image as it is on disk; undo replays `edits` on it.
+    original: Arc<DynamicImage>,
     picture: Picture,
+    edits: Vec<Edit>,
     format: Option<ImageFormat>,
     bytes: u64,
+}
+
+impl Doc {
+    fn new(path: PathBuf, picture: Picture, format: Option<ImageFormat>, bytes: u64) -> Self {
+        Self { path, original: picture.image.clone(), picture, edits: Vec::new(), format, bytes }
+    }
+}
+
+/// Pixel work done in the background, one job at a time, in order.
+#[derive(Clone, Copy)]
+enum Job {
+    Apply(Edit),
+    Undo,
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +181,9 @@ pub struct Viewer {
     files: Vec<PathBuf>,
     load_gen: usize,
     _load: Option<Task<()>>,
+    jobs: VecDeque<Job>,
+    running: Option<Task<()>>,
+    saving: bool,
     /// Textures no longer shown; freed from the GPU atlas on the next render.
     retired: Vec<Arc<RenderImage>>,
 
@@ -183,6 +218,9 @@ impl Viewer {
             files: Vec::new(),
             load_gen: 0,
             _load: None,
+            jobs: VecDeque::new(),
+            running: None,
+            saving: false,
             retired: Vec::new(),
             zoom: None,
             pan: (0., 0.),
@@ -214,6 +252,8 @@ impl Viewer {
         self.status = Status::Loading;
         self.help = false;
         self.drag = None;
+        self.jobs.clear();
+        self.running = None;
         self.load_gen += 1;
         let generation = self.load_gen;
         if self.files.iter().all(|p| p != &path) {
@@ -232,12 +272,7 @@ impl Viewer {
                 }
                 match result {
                     Ok(decoded) => {
-                        viewer.set_doc(Some(Doc {
-                            path,
-                            picture: decoded.picture,
-                            format: decoded.format,
-                            bytes: decoded.bytes,
-                        }));
+                        viewer.set_doc(Some(Doc::new(path, decoded.picture, decoded.format, decoded.bytes)));
                         viewer.status = Status::Ready;
                     }
                     Err(err) => {
@@ -298,6 +333,149 @@ impl Viewer {
         let next = (index as isize + direction).rem_euclid(len) as usize;
         let path = self.files[next].clone();
         self.open(path, cx);
+    }
+
+    // ----- edits -----------------------------------------------------------
+
+    fn busy(&self) -> bool {
+        self.running.is_some() || !self.jobs.is_empty()
+    }
+
+    fn queue(&mut self, job: Job, cx: &mut Context<Self>) {
+        if self.doc.is_none() || !matches!(self.status, Status::Ready) {
+            return;
+        }
+        self.jobs.push_back(job);
+        self.run_next_job(cx);
+    }
+
+    /// Starts the next queued job unless one is running. Each job starts from the
+    /// result of the one before it.
+    fn run_next_job(&mut self, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else {
+            self.jobs.clear();
+            return;
+        };
+        let Some(job) = self.jobs.pop_front() else { return };
+        let generation = self.load_gen;
+        let work = match job {
+            Job::Apply(edit) => {
+                let image = doc.picture.image.clone();
+                cx.background_executor().spawn(async move { Picture::new(edit.apply(&image)) })
+            }
+            Job::Undo => {
+                if doc.edits.is_empty() {
+                    self.show_osd("Nothing to undo", cx);
+                    return self.run_next_job(cx);
+                }
+                let original = doc.original.clone();
+                let edits = doc.edits[..doc.edits.len() - 1].to_vec();
+                cx.background_executor().spawn(async move { Picture::new(document::replay(&original, &edits)) })
+            }
+        };
+        self.running = Some(cx.spawn(async move |this, cx| {
+            let picture = work.await;
+            this.update(cx, |viewer, cx| {
+                viewer.running = None;
+                if viewer.load_gen == generation {
+                    viewer.finish_job(job, picture, cx);
+                }
+                viewer.run_next_job(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn finish_job(&mut self, job: Job, picture: Picture, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.as_mut() else { return };
+        let message = match job {
+            Job::Apply(edit) => {
+                doc.edits.push(edit);
+                match edit {
+                    Edit::RotateCw | Edit::RotateCcw => None,
+                    Edit::Crop { w, h, .. } => Some(format!("Cropped to {w}×{h}")),
+                }
+            }
+            Job::Undo => {
+                doc.edits.pop();
+                Some("Undone".to_string())
+            }
+        };
+        let old = std::mem::replace(&mut doc.picture, picture);
+        self.retired.extend(old.levels);
+        self.pan = (0., 0.);
+        if let Some(message) = message {
+            self.show_osd(message, cx);
+        }
+    }
+
+    fn rotate(&mut self, clockwise: bool, cx: &mut Context<Self>) {
+        self.queue(Job::Apply(if clockwise { Edit::RotateCw } else { Edit::RotateCcw }), cx);
+    }
+
+    /// Saves the edited image under a new name (or over the file, if picked).
+    fn prompt_save(&mut self, cx: &mut Context<Self>) {
+        if self.saving || self.busy() {
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else { return };
+        let dir = doc.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+        let ext = doc.path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "png".into());
+        let suggested = format!("{stem}-edited.{ext}");
+        let image = doc.picture.image.clone();
+        let generation = self.load_gen;
+        let target = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = target.await else { return };
+            this.update(cx, |viewer, cx| {
+                viewer.saving = true;
+                cx.notify();
+            })
+            .ok();
+            let result = cx
+                .background_executor()
+                .spawn({
+                    let (path, image) = (path.clone(), image.clone());
+                    async move { document::save(&image, &path) }
+                })
+                .await;
+            this.update(cx, |viewer, cx| {
+                viewer.saving = false;
+                match result {
+                    Ok(bytes) => viewer.saved(path, image, bytes, generation, cx),
+                    Err(err) => viewer.show_osd(format!("Couldn't save: {err}"), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// After a save, the window shows the new file: its edits are now the original.
+    fn saved(&mut self, path: PathBuf, image: Arc<DynamicImage>, bytes: u64, generation: usize, cx: &mut Context<Self>) {
+        self.show_osd(format!("Saved {}", file_name(&path)), cx);
+        if self.load_gen != generation {
+            return;
+        }
+        let Some(doc) = self.doc.as_mut() else { return };
+        if !Arc::ptr_eq(&doc.picture.image, &image) {
+            // Edited again while saving: keep those edits, only note the new file.
+            return;
+        }
+        doc.original = image;
+        doc.edits.clear();
+        doc.format = ImageFormat::from_path(&path).ok();
+        doc.bytes = bytes;
+        doc.path = path.clone();
+        self.title = file_name(&path).into();
+        self.files = document::siblings(&path);
     }
 
     // ----- zoom and pan ----------------------------------------------------
@@ -518,6 +696,10 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.step_zoom(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_to(None, None, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomActual, window, cx| this.zoom_to(Some(1.), None, window, cx)))
+            .on_action(cx.listener(|this, _: &RotateCw, _, cx| this.rotate(true, cx)))
+            .on_action(cx.listener(|this, _: &RotateCcw, _, cx| this.rotate(false, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.queue(Job::Undo, cx)))
+            .on_action(cx.listener(|this, _: &Save, _, cx| this.prompt_save(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
@@ -567,6 +749,9 @@ impl Viewer {
         }
         if doc.bytes > 0 {
             parts.push(document::format_bytes(doc.bytes));
+        }
+        if !doc.edits.is_empty() {
+            parts.push("Edited".to_string());
         }
         Some(parts.join("  ·  "))
     }
@@ -755,7 +940,7 @@ impl Viewer {
                 Status::Idle => d.child(self.render_empty(cx)),
                 Status::Loading => d.child(self.render_loading()),
                 Status::Error(message) => d.child(self.render_error(message.clone(), cx)),
-                Status::Ready => d,
+                Status::Ready => d.when(self.busy() || self.saving, |d| d.child(ui::loading_line())),
             })
             .when_some(self.osd.clone(), |d, text| d.child(ui::osd(text, self.osd_gen)))
             .when(fullscreen, |d| d.child(self.render_overlay(window, cx)))
@@ -817,6 +1002,7 @@ impl Viewer {
         let fit_mode = self.zoom.is_none();
         let index = self.file_index().filter(|_| self.files.len() > 1);
         let browsable = index.is_some();
+        let edited = self.doc.as_ref().is_some_and(|d| !d.edits.is_empty());
 
         div()
             .flex_none()
@@ -848,6 +1034,27 @@ impl Viewer {
                         .child(format!("{} / {}", i + 1, self.files.len())),
                 )
             })
+            .child(div().ml(px(8.)).mr(px(6.)).w(px(1.)).h(px(16.)).bg(theme::border()))
+            .child(
+                icon_button("rotate-ccw", "rotate-ccw", false, ready)
+                    .tooltip(tip("Rotate left", Some("Shift R")))
+                    .on_click(cx.listener(|this, _, _, cx| this.rotate(false, cx))),
+            )
+            .child(
+                icon_button("rotate-cw", "rotate", false, ready)
+                    .tooltip(tip("Rotate right", Some("R")))
+                    .on_click(cx.listener(|this, _, _, cx| this.rotate(true, cx))),
+            )
+            .child(
+                icon_button("undo", "undo", false, edited)
+                    .tooltip(tip("Undo", Some(UNDO_KEYS)))
+                    .on_click(cx.listener(|this, _, _, cx| this.queue(Job::Undo, cx))),
+            )
+            .child(
+                icon_button("save", "save", false, ready)
+                    .tooltip(tip("Save a copy", Some(SAVE_KEYS)))
+                    .on_click(cx.listener(|this, _, _, cx| this.prompt_save(cx))),
+            )
             .child(div().flex_1())
             .child(
                 icon_button("zoom-out", "zoom-out", false, ready)
