@@ -53,6 +53,9 @@ keys in Still, Reel and Leaf.
 Large images open in the background and are shown from a set of
 pre-scaled copies, so a 50-megapixel photo in a small window draws as fast
 as a small one. Rotating and cropping work on the full-resolution image.
+The images either side are read ahead so Left and Right are instant, and
+kept at screen size, so stepping through a folder of large photos stays
+light on memory.
 
 ## Install
 

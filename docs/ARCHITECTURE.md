@@ -79,6 +79,16 @@ read them; only `viewer/` changes them.
      (identical result when every alpha is 255).
    - An image more than twice the cap is halved until it isn't, so the one
      filtered resize down to the cap never sees more than 16k pixels a side.
+
+   GPUI keeps every texture's pixels in memory as well as in the GPU atlas,
+   so a `Picture` doesn't keep the decoded image beside them when it doesn't
+   have to. For 8-bit gray, RGB and RGBA up to the cap (nearly every photo)
+   the full-size texture holds exactly the image's pixels, and
+   `Picture::image` reads them back into the image's own layout, in one
+   parallel pass, when an edit or a save needs them. Only 16-bit and float
+   images and images past the cap keep the decoded image too. That saves 3
+   to 4 bytes a pixel for every picture held; a test checks the read-back is
+   exact for every layout.
 4. **Paint.** The stage is a single `canvas`. It paints the image straight
    into its rectangle from the smallest texture still at least as wide as the
    image is on screen (`Picture::level_for`). A zoomed-out 50 MP photo samples
@@ -90,7 +100,7 @@ read them; only `viewer/` changes them.
 can have thousands of pages. It renders on demand: the visible pages (plus two
 either side) at a fixed set of zoom levels (`ZOOM_BUCKETS`), on one worker
 thread that takes the newest list of wanted pages and drops results for an
-old document or zoom. Up to 48 rendered pages are cached, and while a sharper
+old document or zoom. Up to 192 MB of rendered pages are cached, and while a sharper
 render is on its way the nearest cached one (or the thumbnail) is shown
 scaled, so pages never flash blank. Precomputing every zoom would be wasteful
 there; for a single image it is cheap, which is why Still builds all its
@@ -109,18 +119,28 @@ Left and Right should feel instant, so Still decodes ahead
 (`viewer/files.rs`):
 
 - Once an image is shown, its neighbours are decoded in the background: the
-  next one in the direction of travel first, then the one behind.
-- Stepping onto a neighbour that is ready shows it immediately, with no decode.
-  Stepping onto one still decoding takes over that decode
-  (`Viewer::awaiting`) instead of starting a second one.
+  next one in the direction of travel first, then the one behind. One decode
+  runs at a time (each briefly holds the whole image and its full-size
+  texture), and the image being opened, or its full decode, goes first.
+- A neighbour is kept at screen size (`Picture::trimmed`): only the
+  textures that showing it fitted in the window needs, about 15 MB on a
+  2560×1440 screen however large the photo, instead of about 200 MB for a
+  24 MP one. The window's size in device pixels is noted each frame
+  (`Viewer::screen`).
+- Stepping onto a neighbour that is ready shows it immediately, with no
+  decode, from those textures. `Viewer::upgrade` then decodes it in full in
+  the background for zooming in, edits and saving: zooming in meanwhile
+  shows the largest texture it has, scaled, and rotations, crops and Save as
+  wait the moment it takes. Stepping onto one still decoding takes over that
+  decode (`Viewer::awaiting`) and shows it in full.
 - The image being left is kept as a neighbour if it is unedited and still
-  matches its file, with its textures still uploaded, so stepping back costs
-  nothing.
+  matches its file. Once it is off screen it is cut down to screen size, the
+  textures it keeps still uploaded, so stepping back costs nothing.
 - Anything that stops being a neighbour is dropped. Dropping the decode task
-  cancels it, and its textures are freed. Memory stays bounded at two images
-  besides the one on screen.
-- Images over 36 MP aren't decoded ahead (a picture costs about 8 bytes a
-  pixel with its textures); they load when opened, as before.
+  cancels it, and its textures are freed. Memory stays bounded at two
+  screen-sized images besides the one on screen.
+- Images over 36 MP aren't decoded ahead (decoding one briefly costs about
+  9 bytes a pixel); they load when opened, as before.
 - A decoded copy is only used if the file's modification time still matches.
   After a save through a lossy format the shown pixels differ from the file,
   so that copy is never kept.
@@ -136,22 +156,30 @@ starting from the result of the one before (`viewer/edits.rs`). A generation
 counter (`load_gen`) drops results that land after another file was opened,
 the same idea as Leaf's `render_generation`.
 
-- **Rotate** turns the image and its existing textures together, by output
-  rows across cores. A quarter turn is exact, so this gives the same pixels as
-  rebuilding the textures from the turned image, for a fraction of the work.
-- **Crop** builds new textures from the cropped image. It is smaller than the
-  original, so this is the cheaper side of the chain anyway.
+- **Rotate** turns the existing textures (and the decoded image, for a
+  picture that keeps one), by output rows across cores. A quarter turn is
+  exact, so this gives the same pixels as rebuilding the textures from the
+  turned image, for a fraction of the work.
+- **Crop** reads the pixels back (`Picture::image`) and builds new textures
+  from the cropped image. It is smaller than the original, so this is the
+  cheaper side of the chain anyway.
 - **Undo** takes the cheapest route: a rotation is undone by turning back; a
-  crop by restoring the picture kept from before it. The two most recent crops
-  keep that picture (a full picture of memory each). Older ones fall back to
-  replaying the remaining edits on the original image.
+  crop by building textures again for the image kept from before it, a few
+  tens of milliseconds. The two most recent crops keep that image (the
+  pixels only, 3 to 4 bytes a pixel for most photos). Older ones fall back
+  to replaying the remaining edits on the original image, which is kept
+  from the first edit on (`Doc::original`; until then the picture on screen
+  is the original).
 
 The file on disk changes only when you save. Save (`Ctrl S`) writes the edits
 over the open file; Save as (`Ctrl Shift S`) asks for a new name. Either way
 `document::save` writes a temporary file next to the target and renames it
-into place, so a failed save never leaves a half-written image. After a save
-the written file is the original and the history starts again. A file whose
-extension Still can't write falls back to Save as.
+into place, so a failed save never leaves a half-written image. JPEGs are
+written at quality 100, where every quantization step is 1 and color isn't
+subsampled, so saving over a JPEG again and again barely changes it (the
+files come out larger than at the usual 90 or so). After a save the written
+file is the original and the history starts again. A file whose extension
+Still can't write falls back to Save as.
 
 Leaving an image with unsaved edits asks first, in Still's own dialog
 (`ui/dialog.rs`, not the system message box): Save / Save as… / Don't save /
@@ -201,8 +229,11 @@ itself in as `family::AppInfo` (`main.rs`).
   render, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
 - **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
-- **Memory has a stated bound.** Still: two neighbours and two crop pictures.
-  Leaf: 48 pages. Reel: one frame.
+- **Memory has a stated bound.** Still: two neighbours at screen size and
+  the images from before the two latest crops. Leaf: 192 MB of rendered
+  pages, 80 thumbnails, character boxes for 8 pages, and little for tabs in
+  the background. Reel: a couple of frames; one that never reached the
+  screen is freed as soon as it is replaced.
 - **Release builds are tuned.** All three use `opt-level = 3`, thin LTO,
   one codegen unit, `panic = "abort"` and stripped symbols, and build
   dependencies at `opt-level = 2` even in debug so decoding isn't painfully
