@@ -1,7 +1,7 @@
-//! Clicks, drags and the wheel: panning, zooming at the pointer, and moving or
-//! redrawing the crop rectangle.
+//! Clicks, drags and the wheel: panning (a drag or a touchpad swipe), zooming
+//! at the pointer, and moving or redrawing the crop rectangle.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 
@@ -99,7 +99,23 @@ impl Viewer {
         }
     }
 
+    /// A mouse wheel zooms at the pointer. A touchpad's two-finger scroll pans;
+    /// its pinch (or Ctrl with either) zooms.
     pub(crate) fn scrolled(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom_key = event.modifiers.control || event.modifiers.platform;
+        if !zoom_key && self.is_touchpad(&event.delta) {
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Lines(p) => (p.x * LINE_PX, p.y * LINE_PX),
+                ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
+            };
+            let Some(now) = self.layout_now(window).filter(|l| l.pannable) else { return };
+            self.pan = (now.pan.0 + dx, now.pan.1 + dy);
+            if let Some(after) = self.layout_now(window) {
+                self.pan = after.pan;
+            }
+            cx.notify();
+            return;
+        }
         let notches = match event.delta {
             ScrollDelta::Lines(p) => p.y,
             ScrollDelta::Pixels(p) => f32::from(p.y) / 60.,
@@ -110,4 +126,28 @@ impl Viewer {
         let Some(now) = self.layout_now(window) else { return };
         self.zoom_to(Some(now.zoom * WHEEL_ZOOM.powf(notches)), Some(event.position), window, cx);
     }
+
+    /// Whether a wheel event came from a touchpad rather than a mouse wheel.
+    /// macOS and Wayland say so with pixel deltas. Windows reports both as lines:
+    /// a wheel notch is a whole number of lines straight up or down, while a
+    /// touchpad sends fractions and sideways motion. A swipe stays a swipe until
+    /// it pauses, so one whole-number step in the middle of it doesn't zoom.
+    fn is_touchpad(&mut self, delta: &ScrollDelta) -> bool {
+        let looks_like_touchpad = match delta {
+            ScrollDelta::Pixels(_) => true,
+            ScrollDelta::Lines(p) => p.x != 0. || p.y.fract().abs() > 0.001,
+        };
+        let now = Instant::now();
+        let mid_swipe = self.touchpad_at.is_some_and(|at| now.duration_since(at) < SWIPE_PAUSE);
+        let touchpad = looks_like_touchpad || mid_swipe;
+        if touchpad {
+            self.touchpad_at = Some(now);
+        }
+        touchpad
+    }
 }
+
+/// Logical pixels a touchpad swipe moves the image per scrolled line.
+const LINE_PX: f32 = 30.;
+/// A gap this long between wheel events ends a touchpad swipe.
+const SWIPE_PAUSE: Duration = Duration::from_millis(250);

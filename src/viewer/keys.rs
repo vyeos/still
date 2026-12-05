@@ -67,8 +67,8 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         "View",
         &[
             (ZOOM_KEYS, "Zoom in / out"),
-            ("Wheel", "Zoom at the pointer"),
-            ("Drag", "Pan a zoomed image"),
+            ("Wheel / pinch", "Zoom at the pointer"),
+            ("Drag / two fingers", "Pan a zoomed image"),
             (FIT_KEYS, "Fit to window"),
             (ACTUAL_KEYS, "Actual size"),
             ("Double-click", "Fit / actual size"),

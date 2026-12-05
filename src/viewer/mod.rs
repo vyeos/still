@@ -124,6 +124,9 @@ pub struct Viewer {
     /// The stage's bounds from the last paint, for pointer math.
     pub(crate) stage: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) drag: Option<Drag>,
+    /// When the wheel last looked like a touchpad, so a whole swipe pans even
+    /// if one of its steps happens to look like a mouse wheel notch.
+    pub(crate) touchpad_at: Option<Instant>,
     pub(crate) crop: Option<CropState>,
     pub(crate) crop_hover: Option<Handle>,
 
@@ -176,6 +179,7 @@ impl Viewer {
             pan: (0., 0.),
             stage: Rc::default(),
             drag: None,
+            touchpad_at: None,
             crop: None,
             crop_hover: None,
             help: false,

@@ -15,7 +15,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | --- | --- |
 | Open | File picker, `still photo.jpg`, Open with. Left and Right step through the folder. |
 | Formats | PNG, JPEG, GIF, WebP, BMP, TIFF, ICO. Camera rotation (EXIF) is applied. |
-| Zoom | Fit to window, actual size, keyboard steps up to 3200%, wheel zoom at the pointer, drag to pan |
+| Zoom | Fit to window, actual size, keyboard steps up to 3200%, wheel or pinch to zoom at the pointer, drag or two-finger scroll to pan, right out to the corners |
 | Rotate | 90° either way |
 | Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
 | Details | Dimensions, format and file size in the title bar; the crop size while cropping |

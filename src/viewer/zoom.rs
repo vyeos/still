@@ -21,7 +21,7 @@ pub struct Layout {
     /// Device pixels per image pixel.
     pub zoom: f32,
     pub fit: f32,
-    /// The pan, limited so a zoomed image always covers the stage.
+    /// The pan, limited so the image always reaches the stage's center.
     pub pan: (f32, f32),
     /// Whether the image is larger than the stage and can be dragged.
     pub pannable: bool,
@@ -43,7 +43,10 @@ pub fn layout(
     let fit = (fw * scale / iw).min(fh * scale / ih).min(1.);
     let zoom = zoom.unwrap_or(fit);
     let (w, h) = (iw * zoom / scale, ih * zoom / scale);
-    let (max_x, max_y) = (((w - sw) / 2.).max(0.), ((h - sh) / 2.).max(0.));
+    // An image larger than the stage pans until any edge (so any corner) reaches
+    // the stage's center; one that fits stays centered.
+    let pannable = w - sw > 1. || h - sh > 1.;
+    let (max_x, max_y) = if pannable { (w / 2., h / 2.) } else { (0., 0.) };
     let pan = (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y));
     let cx = f32::from(stage.origin.x) + sw / 2. + pan.0;
     let cy = f32::from(stage.origin.y) + sh / 2. + pan.1;
@@ -52,7 +55,7 @@ pub fn layout(
         zoom,
         fit,
         pan,
-        pannable: max_x > 0.5 || max_y > 0.5,
+        pannable,
     }
 }
 
@@ -206,5 +209,32 @@ impl Viewer {
         } else {
             self.zoom_to(Some(1.), anchor, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout;
+    use gpui::{Bounds, Pixels, point, px, size};
+
+    fn stage() -> Bounds<Pixels> {
+        Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)))
+    }
+
+    #[test]
+    fn zoomed_image_pans_until_a_corner_reaches_the_center() {
+        // 1000x1000 at 2x is 2000 logical pixels a side.
+        let at = layout(stage(), (1000, 1000), Some(2.), (5000., -5000.), 1., 0.);
+        assert!(at.pannable);
+        assert_eq!(at.pan, (1000., -1000.));
+        // The image's top-left corner sits on the stage's center.
+        assert_eq!((f32::from(at.rect.origin.x), f32::from(at.rect.bottom())), (400., 300.));
+    }
+
+    #[test]
+    fn image_that_fits_stays_centered() {
+        let at = layout(stage(), (400, 300), Some(1.), (100., 100.), 1., 0.);
+        assert!(!at.pannable);
+        assert_eq!(at.pan, (0., 0.));
     }
 }
