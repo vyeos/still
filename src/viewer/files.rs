@@ -34,6 +34,8 @@ enum Ahead {
     /// Dropping the task cancels the decode.
     Decoding { _task: Task<()> },
     Done(Result<Decoded>),
+    /// Over [`AHEAD_MAX_PIXELS`]: decoded only when opened.
+    TooLarge,
 }
 
 impl Viewer {
@@ -70,6 +72,9 @@ impl Viewer {
                     // Changed on disk since: decode again below.
                     let stale = self.nearby.remove(index);
                     self.retire_nearby(stale);
+                }
+                Ahead::TooLarge => {
+                    self.nearby.remove(index);
                 }
                 Ahead::Done(_) => {
                     let Ahead::Done(result) = self.nearby.remove(index).state else { unreachable!() };
@@ -134,11 +139,12 @@ impl Viewer {
                 }
                 match result {
                     Ok(decoded) => {
-                        let Some(doc) = viewer.doc.as_mut().filter(|d| d.path == path && d.picture.partial) else { return };
-                        let old = std::mem::replace(&mut doc.picture, decoded.picture);
-                        (doc.format, doc.bytes, doc.modified) = (decoded.format, decoded.bytes, decoded.modified);
-                        if !viewer.nearby_holds(&old) {
-                            viewer.retired.extend(old.levels);
+                        if let Some(doc) = viewer.doc.as_mut().filter(|d| d.path == path && d.picture.partial) {
+                            let old = std::mem::replace(&mut doc.picture, decoded.picture);
+                            (doc.format, doc.bytes, doc.modified) = (decoded.format, decoded.bytes, decoded.modified);
+                            if !viewer.nearby_holds(&old) {
+                                viewer.retired.extend(old.levels);
+                            }
                         }
                     }
                     Err(err) => {
@@ -147,6 +153,7 @@ impl Viewer {
                     }
                 }
                 viewer.run_next_job(cx);
+                viewer.decode_nearby(cx);
                 cx.notify();
             })
             .ok();
@@ -209,8 +216,10 @@ impl Viewer {
         wanted
     }
 
-    /// Drops what is no longer a neighbour and starts decoding the neighbours
-    /// that aren't ready yet.
+    /// Drops what is no longer a neighbour and starts decoding the next
+    /// neighbour that isn't ready yet. One decode runs at a time (the next
+    /// starts when it lands): each briefly holds the whole image and its
+    /// full-size texture, so two at once would double that peak.
     fn decode_nearby(&mut self, cx: &mut Context<Self>) {
         let wanted = self.wanted_nearby();
         for entry in std::mem::take(&mut self.nearby) {
@@ -220,10 +229,11 @@ impl Viewer {
                 self.retire_nearby(entry);
             }
         }
-        for path in wanted {
-            if self.nearby.iter().any(|n| n.path == path) {
-                continue;
-            }
+        // The shown image's full decode (see `upgrade`) goes first too.
+        if self._upgrade.is_some() || self.nearby.iter().any(|n| matches!(n.state, Ahead::Decoding { .. })) {
+            return;
+        }
+        if let Some(path) = wanted.into_iter().find(|path| self.nearby.iter().all(|n| &n.path != path)) {
             let work = cx.background_executor().spawn({
                 let path = path.clone();
                 async move { document::decode_ahead(&path, AHEAD_MAX_PIXELS) }
@@ -256,14 +266,25 @@ impl Viewer {
                     decoded.picture = decoded.picture.trimmed(fit).0;
                 }
                 self.nearby[index].state = Ahead::Done(result);
+                self.decode_next(cx);
             }
             // Too large to decode ahead.
-            None => {
+            None if waited_for => {
                 self.nearby.remove(index);
-                if waited_for {
-                    self.open(path, cx);
-                }
+                self.open(path, cx);
             }
+            None => {
+                self.nearby[index].state = Ahead::TooLarge;
+                self.decode_next(cx);
+            }
+        }
+    }
+
+    /// Starts on the next neighbour, unless an image is being opened: then
+    /// that goes first, and its neighbours follow once it is shown.
+    fn decode_next(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.status, Status::Loading) {
+            self.decode_nearby(cx);
         }
     }
 
