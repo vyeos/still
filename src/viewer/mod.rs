@@ -74,9 +74,10 @@ impl Doc {
 /// One edit made to the open image, as undo needs it.
 pub struct Step {
     pub edit: Edit,
-    /// The picture before the edit, for edits that can't be reversed (a crop).
-    /// Only the most recent few are kept; older ones are rebuilt by replaying.
-    pub before: Option<Picture>,
+    /// The image before the edit, for edits that can't be reversed (a crop):
+    /// just the pixels, its display textures are built again on undo. Only
+    /// the most recent few are kept; older ones are rebuilt by replaying.
+    pub before: Option<Arc<DynamicImage>>,
 }
 
 #[derive(Clone, Copy)]

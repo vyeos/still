@@ -10,8 +10,9 @@ use image::{DynamicImage, ImageFormat};
 use super::{Step, Viewer, file_name};
 use crate::document::{self, Edit, Picture};
 
-/// How many crops keep the picture from before them, for an instant undo.
-/// Each costs a full picture of memory; older crops undo by replaying.
+/// How many crops keep the image from before them, for a quick undo (its
+/// display textures are built again). Each costs the image, 3 to 4 bytes a
+/// pixel for most photos; older crops undo by replaying.
 const KEEP_BEFORE: usize = 2;
 
 /// What to do once a save goes through (see [`Viewer::leave_then`]).
@@ -63,8 +64,13 @@ impl Viewer {
     ///
     /// The cheapest route is taken for each: a rotation turns the existing
     /// display textures instead of building new ones; undoing a rotation turns
-    /// back; undoing a crop restores the picture kept from before it. Only an
-    /// old crop whose picture was let go replays the edits from the original.
+    /// back; undoing a crop builds textures for the image kept from before it.
+    /// Only an old crop whose image was let go replays the edits from the
+    /// original.
+    ///
+    /// Each job hands back, with its picture, the image as it was before the
+    /// edit when it read it out (a crop always does; a rotation only for the
+    /// first edit, which needs it as the original).
     pub(crate) fn run_next_job(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
@@ -89,22 +95,19 @@ impl Viewer {
             }),
             Job::Apply(edit) => cx.background_executor().spawn(async move {
                 let image = picture.image();
-                (Picture::new(edit.apply(&image)), keep_original.then_some(image))
+                (Picture::new(edit.apply(&image)), Some(image))
             }),
             Job::Undo => {
                 let Some(step) = doc.history.last() else {
                     self.show_osd("Nothing to undo", cx);
                     return self.run_next_job(cx);
                 };
-                if let Some(before) = step.before.clone() {
-                    self.finish_job(job, before, None, cx);
-                    return self.run_next_job(cx);
-                }
-                match step.edit.inverse() {
-                    Some(inverse) => cx
+                match (step.before.clone(), step.edit.inverse()) {
+                    (Some(before), _) => cx.background_executor().spawn(async move { (Picture::new(before), None) }),
+                    (None, Some(inverse)) => cx
                         .background_executor()
                         .spawn(async move { (picture.rotated(inverse == Edit::RotateCw), None) }),
-                    None => {
+                    (None, None) => {
                         let original = doc.original.clone().expect("an edited image keeps its original");
                         let edits: Vec<Edit> = doc.history[..doc.history.len() - 1].iter().map(|s| s.edit).collect();
                         cx.background_executor()
@@ -114,11 +117,11 @@ impl Viewer {
             }
         };
         self.running = Some(cx.spawn(async move |this, cx| {
-            let (picture, original) = work.await;
+            let (picture, prior) = work.await;
             this.update(cx, |viewer, cx| {
                 viewer.running = None;
                 if viewer.load_gen == generation {
-                    viewer.finish_job(job, picture, original, cx);
+                    viewer.finish_job(job, picture, prior, cx);
                 }
                 viewer.run_next_job(cx);
                 cx.notify();
@@ -128,17 +131,21 @@ impl Viewer {
         cx.notify();
     }
 
-    fn finish_job(&mut self, job: Job, picture: Picture, original: Option<Arc<DynamicImage>>, cx: &mut Context<Self>) {
+    /// Shows a finished job's picture. `prior` is the image from before an
+    /// edit, if the job read it out (see [`Viewer::run_next_job`]).
+    fn finish_job(&mut self, job: Job, picture: Picture, prior: Option<Arc<DynamicImage>>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_mut() else { return };
         let old = std::mem::replace(&mut doc.picture, picture);
-        if doc.original.is_none() {
-            doc.original = original;
-        }
         let message = match job {
             Job::Apply(edit) => {
-                let before = edit.inverse().is_none().then(|| old.clone());
+                if doc.original.is_none() {
+                    // The first edit: what it started from is the file's image.
+                    // A crop shares it with the step's `before`.
+                    doc.original = prior.clone();
+                }
+                let before = edit.inverse().is_none().then_some(prior).flatten();
                 doc.history.push(Step { edit, before });
-                // Keep the pictures from before the latest few crops only.
+                // Keep the images from before the latest few crops only.
                 let mut kept = 0;
                 for step in doc.history.iter_mut().rev().filter(|s| s.before.is_some()) {
                     kept += 1;
