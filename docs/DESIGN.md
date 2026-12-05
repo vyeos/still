@@ -143,9 +143,12 @@ only.
   format, file size, "Edited"), then app actions (open, shortcuts), then
   caption buttons.
 - **Bottom bar:** browse and edit controls on the left (previous, next, the
-  position in the folder, rotate, crop, undo, save), view controls on the
-  right (zoom out, zoom level, zoom in, actual size, fit, full screen). Click
-  the zoom level to type a percentage; Enter applies it, Esc backs out.
+  position in the folder, rotate, crop, undo, then the text buttons Save and
+  Save as…), view controls on the right (zoom out, zoom level, zoom in, actual
+  size, fit, full screen). Save fills with the accent while there are unsaved
+  edits and is dimmed otherwise; bar text buttons are 28 px tall with 10 px
+  padding. Click the zoom level to type a percentage; Enter applies it, Esc
+  backs out.
 - **Crop mode** swaps the bottom bar for the crop controls: label, aspect
   chips, orientation swap, the crop size in pixels, Cancel and Apply. The
   image gets a margin so every handle can be reached; outside the crop is
@@ -156,6 +159,11 @@ only.
   large and faint, to the right and centered vertically.
 - **Panels** (shortcuts) slide over the content from the right edge, with a
   scrim behind.
+- **The unsaved-edits dialog** is Still's own, never the system's: a 440 px
+  panel centered over a scrim covering the whole window, with the accent
+  label "Unsaved edits", a headline naming the file, one sentence, and a
+  footer with Don't save on the left and Cancel (Esc), Save as… and the
+  primary Save (Enter) on the right.
 - In full screen, both bars hide after a moment of no mouse movement, and
   the cursor hides with them. They stay while cropping.
 

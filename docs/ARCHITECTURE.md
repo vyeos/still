@@ -31,7 +31,7 @@ src/
     mod.rs          the state: `Viewer`, `Doc`, `Step`, `Status`, `Drag`
     keys.rs         actions, key bindings, the shortcut list
     files.rs        opening, folder listing, decoding ahead
-    edits.rs        the edit queue, undo, saving a copy, the unsaved-edits prompt
+    edits.rs        the edit queue, undo, save and save as, the unsaved-edits dialog
     crop_mode.rs    crop mode and screen/image coordinate conversion
     zoom.rs         layout, zoom stops, zooming around a point
     pointer.rs      clicks, drags, the wheel
@@ -41,6 +41,7 @@ src/
     titlebar.rs     title bar and window controls
     stage.rs        the image, crop overlay, empty / loading / error states
     bars.rs         view bar, crop bar, full-screen overlay
+    dialog.rs       the unsaved-edits dialog
     help.rs         the shortcuts panel
     widgets.rs      buttons, labels, keys, tooltips
   theme.rs        colors and fonts
@@ -145,14 +146,22 @@ the same idea as Leaf's `render_generation`.
   keep that picture (a full picture of memory each). Older ones fall back to
   replaying the remaining edits on the original image.
 
-The file on disk is never changed: Save writes a copy, after which the copy
-is the original and the history starts again.
+The file on disk changes only when you save. Save (`Ctrl S`) writes the edits
+over the open file; Save as (`Ctrl Shift S`) asks for a new name. Either way
+`document::save` writes a temporary file next to the target and renames it
+into place, so a failed save never leaves a half-written image. After a save
+the written file is the original and the history starts again. A file whose
+extension Still can't write falls back to Save as.
 
-Leaving an image with unsaved edits asks first (Save… / Don't save / Cancel).
-Every way out goes through `Viewer::leave_then`: open, drop, previous / next,
-`Ctrl Q` / `Ctrl W`, "Open with" on macOS, and the window's close button
-(`on_window_should_close`). Save runs the deferred step only once the copy is
-written; cancelling the save dialog or a failed save keeps the image open.
+Leaving an image with unsaved edits asks first, in Still's own dialog
+(`ui/dialog.rs`, not the system message box): Save / Save as… / Don't save /
+Cancel, with Enter for Save and Esc for Cancel. While it is up the root key
+context is `Dialog`, so no viewer shortcut fires underneath it. Every way out
+goes through `Viewer::leave_then`: open, drop, previous / next, `Ctrl Q` /
+`Ctrl W`, "Open with" on macOS, and the window's close button
+(`on_window_should_close`, or `Quit` where Still draws the button itself).
+Save runs the deferred step only once the file is written; cancelling the
+name picker or a failed save keeps the image open.
 
 ## Shared code: `src/family`
 

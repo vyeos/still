@@ -85,7 +85,8 @@ impl Viewer {
                     && !viewer.settings_open
                     && viewer.drag.is_none()
                     && viewer.crop.is_none()
-                    && viewer.zoom_entry.is_none();
+                    && viewer.zoom_entry.is_none()
+                    && viewer.leaving.is_none();
                 if idle && viewer.chrome_visible {
                     viewer.chrome_visible = false;
                     viewer.chrome_gen += 1;

@@ -110,6 +110,38 @@ pub fn ghost_button(id: &'static str, label: &'static str, key: Option<&'static 
         })
 }
 
+/// A text button sized for the control bar (28 px). `primary` fills it with the
+/// accent, for the one action the bar is waiting on (saving unsaved edits).
+pub fn bar_button(id: &'static str, text: &'static str, primary: bool, enabled: bool) -> Stateful<Div> {
+    let filled = primary && enabled;
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(28.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(3.))
+        .font_weight(FontWeight::MEDIUM)
+        .when(filled, |d| {
+            d.bg(theme::accent())
+                .text_color(theme::on_accent())
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::accent_hover()))
+                .active(|s| s.opacity(0.9))
+        })
+        .when(!filled, |d| {
+            d.text_color(theme::text_muted())
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                        .active(|s| s.bg(theme::active()))
+                })
+                .when(!enabled, |d| d.opacity(0.35))
+        })
+        .child(text)
+}
+
 /// A compact toggle in a row of choices (crop aspect ratios).
 pub fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
     div()

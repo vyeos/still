@@ -1,5 +1,5 @@
-//! Rotate, crop and undo, run in the background one at a time, saving a copy,
-//! and asking before unsaved edits are left behind.
+//! Rotate, crop and undo, run in the background one at a time, saving (over
+//! the file or as a new one), and asking before unsaved edits are left behind.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +16,27 @@ const KEEP_BEFORE: usize = 2;
 
 /// What to do once a save goes through (see [`Viewer::leave_then`]).
 type AfterSave = Box<dyn FnOnce(&mut Viewer, &mut Window, &mut Context<Viewer>)>;
+
+/// The "save your edits?" dialog is up: an image with unsaved edits is being
+/// left, and `then` (open another, close the window…) waits for the answer.
+pub struct Leaving {
+    /// The file name the dialog asks about.
+    pub name: SharedString,
+    then: AfterSave,
+}
+
+/// The buttons of the unsaved-edits dialog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LeaveAnswer {
+    /// Write the edits over the file, then leave.
+    Save,
+    /// Write them to a new file, then leave.
+    SaveAs,
+    /// Leave without saving.
+    Discard,
+    /// Stay on the image.
+    Cancel,
+}
 
 /// Pixel work done in the background, one job at a time, in order.
 #[derive(Clone, Copy)]
@@ -156,8 +177,8 @@ impl Viewer {
     }
 
     /// Runs `then` (open another image, quit…) once the open image's edits are
-    /// saved or let go. With unsaved edits it asks first: Save runs `then` after
-    /// a successful save, Don't save runs it straight away, Cancel drops it.
+    /// saved or let go. With unsaved edits it asks first, in Still's own dialog
+    /// (see [`Viewer::answer_leave`]); `then` waits there until it is answered.
     pub(crate) fn leave_then(
         &mut self,
         window: &mut Window,
@@ -167,31 +188,31 @@ impl Viewer {
         if !self.unsaved() {
             return then(self, window, cx);
         }
-        if self.asking {
+        if self.leaving.is_some() {
             return;
         }
         let name = self.doc.as_ref().map(|d| file_name(&d.path)).unwrap_or_default();
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &format!("Save your edits to {name}?"),
-            Some("Rotations and crops you haven't saved are lost if you leave this image."),
-            &[PromptButton::ok("Save…"), PromptButton::new("Don't save"), PromptButton::cancel("Cancel")],
-            cx,
-        );
-        self.asking = true;
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await.ok();
-            this.update_in(cx, |viewer, window, cx| {
-                viewer.asking = false;
-                match answer {
-                    Some(0) => viewer.save_then(window, cx, Some(Box::new(then))),
-                    Some(1) => then(viewer, window, cx),
-                    _ => {}
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.leaving = Some(Leaving { name: name.into(), then: Box::new(then) });
+        // The dialog takes the keys: drop a half-typed zoom level, and make sure
+        // focus is on the viewer (not the settings panel) so Enter and Esc reach it.
+        self.zoom_entry = None;
+        self.drag = None;
+        window.focus(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// The unsaved-edits dialog was answered. Save and Save as run the waiting
+    /// step only once the file is written; a failed or cancelled save keeps the
+    /// image open. Don't save runs it straight away; Cancel drops it.
+    pub(crate) fn answer_leave(&mut self, answer: LeaveAnswer, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Leaving { then, .. }) = self.leaving.take() else { return };
+        cx.notify();
+        match answer {
+            LeaveAnswer::Save => self.save_over_then(window, cx, Some(then)),
+            LeaveAnswer::SaveAs => self.save_as_then(window, cx, Some(then)),
+            LeaveAnswer::Discard => then(self, window, cx),
+            LeaveAnswer::Cancel => {}
+        }
     }
 
     /// The window's close button (or Alt F4): closes at once without unsaved
@@ -204,13 +225,39 @@ impl Viewer {
         false
     }
 
-    pub(crate) fn prompt_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_then(window, cx, None);
+    /// Save (Ctrl S): writes the edits over the open file.
+    pub(crate) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.unsaved() {
+            if self.ready() {
+                self.show_osd("No edits to save", cx);
+            }
+            return;
+        }
+        self.save_over_then(window, cx, None);
     }
 
-    /// Saves the edited image under a new name (or over the file, if picked),
-    /// then runs `after` if the save went through.
-    fn save_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
+    /// Save as (Ctrl Shift S): writes the image to a new file.
+    pub(crate) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_as_then(window, cx, None);
+    }
+
+    /// Writes the image over its own file, then runs `after` if that went
+    /// through. A file Still can't write (an unknown extension) asks for a name.
+    fn save_over_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
+        if self.saving || self.busy() {
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else { return };
+        if !document::can_save(&doc.path) {
+            return self.save_as_then(window, cx, after);
+        }
+        let (path, image, generation) = (doc.path.clone(), doc.picture.image.clone(), self.load_gen);
+        self.write(path, image, generation, after, window, cx);
+    }
+
+    /// Asks for a new name (or the file itself, if picked), writes the image
+    /// there, then runs `after` if the save went through.
+    fn save_as_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
         if self.saving || self.busy() {
             return;
         }
@@ -224,18 +271,32 @@ impl Viewer {
         let target = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
-            this.update(cx, |viewer, cx| {
-                viewer.saving = true;
-                cx.notify();
-            })
-            .ok();
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let (path, image) = (path.clone(), image.clone());
-                    async move { document::save(&image, &path) }
-                })
-                .await;
+            this.update_in(cx, |viewer, window, cx| viewer.write(path, image, generation, after, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Writes `image` to `path` in the background, then shows the file.
+    fn write(
+        &mut self,
+        path: PathBuf,
+        image: Arc<DynamicImage>,
+        generation: usize,
+        after: Option<AfterSave>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        cx.notify();
+        let work = cx.background_executor().spawn({
+            let (path, image) = (path.clone(), image.clone());
+            async move { document::save(&image, &path) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
             this.update_in(cx, |viewer, window, cx| {
                 viewer.saving = false;
                 match result {

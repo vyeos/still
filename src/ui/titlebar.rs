@@ -8,7 +8,7 @@ use super::widgets::{brand_mark, icon_button, tip};
 use crate::family;
 use crate::theme::{self, MONO_FONT};
 use crate::viewer::Viewer;
-use crate::viewer::keys::{OPEN_KEYS, SETTINGS_KEYS};
+use crate::viewer::keys::{OPEN_KEYS, Quit, SETTINGS_KEYS};
 
 impl Viewer {
     pub(crate) fn render_titlebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -35,10 +35,11 @@ impl Viewer {
                 .window_control_area(area)
                 .hover(move |s| if close { s.bg(theme::danger()) } else { s.bg(theme::hover()) })
                 .when(manual_controls, |d| {
-                    d.on_click(move |_, window, _| match area {
+                    d.on_click(move |_, window, cx| match area {
                         WindowControlArea::Min => window.minimize_window(),
                         WindowControlArea::Max => window.zoom_window(),
-                        WindowControlArea::Close => window.remove_window(),
+                        // Through Quit, so unsaved edits are asked about first.
+                        WindowControlArea::Close => window.dispatch_action(Box::new(Quit), cx),
                         WindowControlArea::Drag => {}
                     })
                 })

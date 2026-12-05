@@ -14,6 +14,7 @@
 //! Colors and fonts are in [`crate::theme`]; the rules behind them in docs/DESIGN.md.
 
 mod bars;
+mod dialog;
 mod help;
 mod stage;
 mod titlebar;
@@ -23,10 +24,10 @@ use gpui::{prelude::*, *};
 
 use crate::document;
 use crate::theme::{self, UI_FONT};
-use crate::viewer::Viewer;
 use crate::viewer::zoom::EntryKey;
+use crate::viewer::{LeaveAnswer, Viewer};
 use crate::viewer::keys::{
-    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, Quit, RotateCcw, RotateCw, Save, SwapAspect, ToggleCrop,
+    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, Quit, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop,
     ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
@@ -35,16 +36,37 @@ impl Render for Viewer {
         self.prepare_frame(window, cx);
 
         let fullscreen = self.fullscreen;
-        let hide_cursor = fullscreen && !self.chrome_visible;
+        let leaving = self.leaving.as_ref().map(|l| l.name.clone());
+        let hide_cursor = fullscreen && !self.chrome_visible && leaving.is_none();
         let this = cx.entity().downgrade();
 
         let typing = self.zoom_entry.is_some();
 
         div()
             .id("viewer")
-            // While a zoom level is typed, the viewer's shortcuts (1, 0, -, R…) are off:
-            // GPUI matches bindings before key listeners see the key.
-            .key_context(if typing { "ZoomEntry" } else { "Viewer" })
+            // While the unsaved-edits dialog is up or a zoom level is typed, the viewer's
+            // shortcuts (1, 0, -, R…) are off: GPUI matches bindings before key listeners see the key.
+            .key_context(if leaving.is_some() {
+                "Dialog"
+            } else if typing {
+                "ZoomEntry"
+            } else {
+                "Viewer"
+            })
+            .when(leaving.is_some(), |d| {
+                d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    let answer = match stroke.key.as_str() {
+                        "enter" => LeaveAnswer::Save,
+                        "escape" => LeaveAnswer::Cancel,
+                        "s" if stroke.modifiers.secondary() && stroke.modifiers.shift => LeaveAnswer::SaveAs,
+                        "s" if stroke.modifiers.secondary() => LeaveAnswer::Save,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    this.answer_leave(answer, window, cx);
+                }))
+            })
             .when(typing, |d| {
                 d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let stroke = &event.keystroke;
@@ -84,7 +106,8 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
             .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
-            .on_action(cx.listener(|this, _: &Save, window, cx| this.prompt_save(window, cx)))
+            .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
@@ -123,6 +146,7 @@ impl Render for Viewer {
             .when(!fullscreen, |d| d.child(self.render_titlebar(window, cx)))
             .child(self.render_stage(window, cx))
             .when(!fullscreen, |d| d.child(self.render_bottom_bar(window, cx)))
+            .when_some(leaving, |d, name| d.child(self.render_leave_dialog(name, cx)))
     }
 }
 

@@ -213,14 +213,44 @@ pub fn replay(original: &DynamicImage, edits: &[Edit]) -> DynamicImage {
 
 /// Writes `image` in the format its extension names. JPEG drops transparency;
 /// formats limited to 8 bits per channel get 8 bits.
+///
+/// The image goes to a temporary file next to `path` first, then takes its
+/// place, so saving over the open file never leaves it half written.
 pub fn save(image: &DynamicImage, path: &Path) -> Result<u64> {
     let format = ImageFormat::from_path(path).map_err(|_| anyhow!("Pick a file name ending in .png, .jpg, .webp, .bmp, .tiff or .gif."))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
+    let temp = path.with_file_name(format!(".{name}.still-saving"));
+    let written = encode(image, &temp, format)
+        .and_then(|()| std::fs::rename(&temp, path).context("Can't replace the file."));
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
+}
+
+/// Whether [`save`] can write a file with this name's extension.
+pub fn can_save(path: &Path) -> bool {
+    matches!(
+        ImageFormat::from_path(path),
+        Ok(ImageFormat::Jpeg
+            | ImageFormat::Png
+            | ImageFormat::Tiff
+            | ImageFormat::WebP
+            | ImageFormat::Bmp
+            | ImageFormat::Gif
+            | ImageFormat::Ico)
+    )
+}
+
+fn encode(image: &DynamicImage, path: &Path, format: ImageFormat) -> Result<()> {
     let has_alpha = image.color().has_alpha();
     match format {
         ImageFormat::Jpeg => {
             let file = std::fs::File::create(path).context("Can't write the file.")?;
             let mut writer = std::io::BufWriter::new(file);
             JpegEncoder::new_with_quality(&mut writer, JPEG_QUALITY).encode_image(&image.to_rgb8())?;
+            std::io::Write::flush(&mut writer).context("Can't write the file.")?;
         }
         ImageFormat::Png | ImageFormat::Tiff => image.save_with_format(path, format)?,
         ImageFormat::WebP | ImageFormat::Bmp | ImageFormat::Gif | ImageFormat::Ico => {
@@ -233,7 +263,7 @@ pub fn save(image: &DynamicImage, path: &Path) -> Result<u64> {
         }
         other => bail!("Still can't save {} files.", format_name(other)),
     }
-    Ok(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0))
+    Ok(())
 }
 
 /// Display textures: the image (capped at `MAX_TEXTURE`), then halves of it.
@@ -510,5 +540,23 @@ mod tests {
     fn byte_sizes() {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2_516_582), "2.4 MB");
+    }
+
+    #[test]
+    fn saving_over_a_file_replaces_it_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("still-save-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("photo.png");
+        let first = DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 2, Rgba([255, 0, 0, 255])));
+        save(&first, &path).unwrap();
+        let turned = Edit::RotateCw.apply(&first);
+        let bytes = save(&turned, &path).unwrap();
+        assert_eq!(bytes, std::fs::metadata(&path).unwrap().len());
+        let back = image::open(&path).unwrap();
+        assert_eq!((back.width(), back.height()), (2, 4));
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["photo.png"]);
+        assert!(can_save(&path) && can_save(Path::new("a.JPG")) && !can_save(Path::new("a.txt")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

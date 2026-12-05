@@ -4,7 +4,7 @@
 //!
 //! - [`keys`]: actions, key bindings and the shortcut list
 //! - [`files`]: opening files and stepping through the folder
-//! - [`edits`]: rotate, crop and undo in the background, saving a copy, and
+//! - [`edits`]: rotate, crop and undo in the background, saving, and
 //!   asking before unsaved edits are left
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zoom stops, zooming around a point
@@ -34,7 +34,7 @@ use crate::document::{Decoded, Edit, Picture};
 use crate::family::panel::{Closed, Settings};
 
 pub use crop_mode::CropState;
-pub use edits::Job;
+pub use edits::{Job, LeaveAnswer, Leaving};
 pub use files::Nearby;
 pub use keys::{Quit, bind_keys};
 
@@ -110,8 +110,8 @@ pub struct Viewer {
     pub(crate) jobs: VecDeque<Job>,
     pub(crate) running: Option<Task<()>>,
     pub(crate) saving: bool,
-    /// The "save your edits?" prompt is up.
-    pub(crate) asking: bool,
+    /// The "save your edits?" dialog, while it is up.
+    pub(crate) leaving: Option<Leaving>,
     /// Textures no longer shown; freed from the GPU atlas on the next render.
     pub(crate) retired: Vec<Arc<RenderImage>>,
 
@@ -169,7 +169,7 @@ impl Viewer {
             jobs: VecDeque::new(),
             running: None,
             saving: false,
-            asking: false,
+            leaving: None,
             retired: Vec::new(),
             zoom: None,
             zoom_entry: None,

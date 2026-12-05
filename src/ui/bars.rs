@@ -6,10 +6,10 @@ use std::time::Duration;
 use gpui::{prelude::*, *};
 
 use super::titlebar::render_details;
-use super::widgets::{self, brand_mark, ghost_button, icon_button, label, primary_button, tip};
+use super::widgets::{self, bar_button, brand_mark, ghost_button, icon_button, label, primary_button, tip};
 use crate::crop::Aspect;
 use crate::theme::{self, MONO_FONT};
-use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, SAVE_KEYS, UNDO_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
+use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, SAVE_AS_KEYS, SAVE_KEYS, UNDO_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
 use crate::viewer::zoom::format_zoom;
 use crate::viewer::{CropState, Viewer};
 
@@ -178,10 +178,22 @@ impl Viewer {
                     .tooltip(tip("Undo", Some(UNDO_KEYS)))
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             )
+            .child(div().ml(px(6.)).mr(px(6.)).w(px(1.)).h(px(16.)).bg(theme::border()))
             .child(
-                icon_button("save", "save", false, ready)
-                    .tooltip(tip("Save a copy", Some(SAVE_KEYS)))
-                    .on_click(cx.listener(|this, _, window, cx| this.prompt_save(window, cx))),
+                bar_button("save", "Save", true, edited)
+                    .when(edited, |d| {
+                        d.tooltip(tip("Save over the file", Some(SAVE_KEYS)))
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
+                    })
+                    .when(!edited, |d| d.tooltip(tip("No edits to save", None))),
+            )
+            .child(
+                bar_button("save-as", "Save as…", false, ready)
+                    .ml(px(4.))
+                    .when(ready, |d| {
+                        d.tooltip(tip("Save as a new file", Some(SAVE_AS_KEYS)))
+                            .on_click(cx.listener(|this, _, window, cx| this.save_as(window, cx)))
+                    }),
             )
             .child(div().flex_1())
             .child(

@@ -41,7 +41,8 @@ impl Viewer {
 
         div()
             .id("stage")
-            .when(crop.is_some(), |d| d.key_context("Crop"))
+            // Not under the unsaved-edits dialog: Enter there means Save, not Apply.
+            .when(crop.is_some() && self.leaving.is_none(), |d| d.key_context("Crop"))
             // Focus lives on the stage, not the window root: GPUI marks mouse-downs inside a
             // focusable element as handled, which on Windows would swallow the title bar's
             // non-client press and stop the OS from dragging the window.

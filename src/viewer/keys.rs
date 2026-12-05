@@ -16,6 +16,7 @@ actions!(
         RotateCcw,
         Undo,
         Save,
+        SaveAs,
         ToggleCrop,
         ApplyCrop,
         CycleAspect,
@@ -30,6 +31,7 @@ actions!(
 
 pub const OPEN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd O" } else { "Ctrl O" };
 pub const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctrl S" };
+pub const SAVE_AS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift S" } else { "Ctrl Shift S" };
 pub const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
 pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
 pub const ZOOM_IN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd =" } else { "Ctrl =" };
@@ -42,7 +44,12 @@ pub const ACTUAL_KEYS: &str = if cfg!(target_os = "macos") { "Cmd 1" } else { "C
 pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "Browse",
-        &[("Left / Right", "Previous / next image"), (OPEN_KEYS, "Open file"), (SAVE_KEYS, "Save a copy")],
+        &[
+            ("Left / Right", "Previous / next image"),
+            (OPEN_KEYS, "Open file"),
+            (SAVE_KEYS, "Save over the file"),
+            (SAVE_AS_KEYS, "Save as a new file"),
+        ],
     ),
     ("Edit", &[("R / Shift R", "Rotate right / left"), (UNDO_KEYS, "Undo")]),
     (
@@ -88,7 +95,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-r", RotateCcw, ctx),
         KeyBinding::new("secondary-z", Undo, ctx),
         KeyBinding::new("secondary-s", Save, ctx),
-        KeyBinding::new("secondary-shift-s", Save, ctx),
+        KeyBinding::new("secondary-shift-s", SaveAs, ctx),
         KeyBinding::new("c", ToggleCrop, ctx),
         KeyBinding::new("enter", ApplyCrop, Some("Crop")),
         KeyBinding::new("a", CycleAspect, Some("Crop")),
