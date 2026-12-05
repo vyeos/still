@@ -158,6 +158,9 @@ impl Viewer {
         for image in self.retired.drain(..) {
             cx.drop_image(image, Some(window));
         }
+        let (size, scale) = (window.viewport_size(), window.scale_factor());
+        let device = |side: Pixels| (f32::from(side) * scale).ceil() as u32;
+        self.screen = Some((device(size.width), device(size.height))).filter(|&(w, h)| w > 0 && h > 0);
 
         let fullscreen = window.is_fullscreen();
         if fullscreen != self.fullscreen {

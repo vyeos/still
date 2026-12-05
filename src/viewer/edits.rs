@@ -65,7 +65,7 @@ impl Viewer {
     /// display textures instead of building new ones; undoing a rotation turns
     /// back; undoing a crop restores the picture kept from before it. Only an
     /// old crop whose picture was let go replays the edits from the original.
-    fn run_next_job(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn run_next_job(&mut self, cx: &mut Context<Self>) {
         if self.running.is_some() {
             return;
         }
@@ -73,6 +73,11 @@ impl Viewer {
             self.jobs.clear();
             return;
         };
+        if doc.picture.partial {
+            // Shown from its screen-size textures: the jobs run once the full
+            // image is decoded (see `Viewer::upgrade`).
+            return;
+        }
         let Some(job) = self.jobs.pop_front() else { return };
         let generation = self.load_gen;
         let picture = doc.picture.clone();
@@ -272,6 +277,10 @@ impl Viewer {
             return;
         }
         let Some(doc) = self.doc.as_ref() else { return };
+        if doc.picture.partial {
+            // Still decoding the full image, a moment after stepping to it.
+            return;
+        }
         let dir = doc.path.parent().map(Path::to_path_buf).unwrap_or_default();
         let stem = doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
         let ext = doc.path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "png".into());

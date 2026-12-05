@@ -101,8 +101,14 @@ pub struct Viewer {
     pub(crate) load_gen: usize,
     pub(crate) _load: Option<Task<()>>,
     pub(crate) _listing: Option<Task<()>>,
-    /// The images either side of the open one, decoded ahead so Left / Right is instant.
+    /// Decoding the shown image in full, when it came from `nearby` at screen size.
+    pub(crate) _upgrade: Option<Task<()>>,
+    /// The images either side of the open one, decoded ahead so Left / Right is
+    /// instant, and kept at screen size.
     pub(crate) nearby: Vec<Nearby>,
+    /// The window's size in device pixels as of the last frame: what a picture
+    /// kept nearby needs to fill. `None` before the first frame.
+    pub(crate) screen: Option<(u32, u32)>,
     /// Set while the open file is still being decoded ahead: its result is adopted
     /// when it lands, if this still matches `load_gen`.
     pub(crate) awaiting: Option<usize>,
@@ -167,7 +173,9 @@ impl Viewer {
             load_gen: 0,
             _load: None,
             _listing: None,
+            _upgrade: None,
             nearby: Vec::new(),
+            screen: None,
             awaiting: None,
             direction: 1,
             jobs: VecDeque::new(),

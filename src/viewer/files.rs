@@ -5,6 +5,12 @@
 //! background and kept in [`Viewer::nearby`]. The image being left is kept
 //! there too (if unedited), so stepping back costs nothing. Anything that is
 //! no longer a neighbour is dropped, which bounds the memory to two images.
+//!
+//! A neighbour is kept at screen size: only the display textures that showing
+//! it fitted needs (see [`Picture::trimmed`]), about 15 MB for any photo on a
+//! 2560×1440 screen instead of about 200 MB for a 24 MP one. Stepping onto it
+//! shows it at once from those, and [`Viewer::upgrade`] decodes it in full in
+//! the background for zooming in, edits and saving.
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +53,7 @@ impl Viewer {
         self.load_gen += 1;
         self.awaiting = None;
         self._load = None;
+        self._upgrade = None;
         if self.files.iter().all(|p| p != &path) {
             self.list_folder(&path, cx);
         }
@@ -93,8 +100,12 @@ impl Viewer {
     fn finish_load(&mut self, path: PathBuf, result: Result<Decoded>, cx: &mut Context<Self>) {
         match result {
             Ok(decoded) => {
-                self.set_doc(Some(Doc::new(path, decoded)));
+                let partial = decoded.picture.partial;
+                self.set_doc(Some(Doc::new(path.clone(), decoded)));
                 self.status = Status::Ready;
+                if partial {
+                    self.upgrade(path, cx);
+                }
             }
             Err(err) => {
                 self.set_doc(None);
@@ -105,11 +116,56 @@ impl Viewer {
         cx.notify();
     }
 
+    /// The picture on screen was decoded ahead and kept at screen size: decode
+    /// it in full in the background, for zooming in, edits and saving. Until
+    /// then it shows from the textures it has, and edits wait.
+    fn upgrade(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.load_gen;
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { document::decode(&path) }
+        });
+        self._upgrade = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |viewer, cx| {
+                viewer._upgrade = None;
+                if viewer.load_gen != generation {
+                    return;
+                }
+                match result {
+                    Ok(decoded) => {
+                        let Some(doc) = viewer.doc.as_mut().filter(|d| d.path == path && d.picture.partial) else { return };
+                        let old = std::mem::replace(&mut doc.picture, decoded.picture);
+                        (doc.format, doc.bytes, doc.modified) = (decoded.format, decoded.bytes, decoded.modified);
+                        if !viewer.nearby_holds(&old) {
+                            viewer.retired.extend(old.levels);
+                        }
+                    }
+                    Err(err) => {
+                        viewer.jobs.clear();
+                        viewer.show_osd(format!("Couldn't load the full image: {err}"), cx);
+                    }
+                }
+                viewer.run_next_job(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     fn set_doc(&mut self, doc: Option<Doc>) {
         if let Some(old) = self.doc.take() {
-            // Kept nearby: its textures stay uploaded for when it comes back.
-            if !self.nearby_holds(&old.picture) {
-                self.retired.extend(old.picture.levels);
+            match self.nearby.iter_mut().find(|n| matches!(&n.state, Ahead::Done(Ok(d)) if d.picture.same(&old.picture))) {
+                // Kept nearby: now that it is off screen, down to screen size.
+                // Those textures stay uploaded for when it comes back.
+                Some(Nearby { state: Ahead::Done(Ok(decoded)), .. }) => {
+                    if let Some(fit) = self.screen {
+                        let (trimmed, dropped) = decoded.picture.trimmed(fit);
+                        decoded.picture = trimmed;
+                        self.retired.extend(dropped);
+                    }
+                }
+                _ => self.retired.extend(old.picture.levels),
             }
         }
         self.doc = doc;
@@ -193,7 +249,14 @@ impl Viewer {
                 self.awaiting = None;
                 self.finish_load(path, result, cx);
             }
-            Some(result) => self.nearby[index].state = Ahead::Done(result),
+            Some(mut result) => {
+                // Kept for later: only what showing it fitted needs. Its larger
+                // textures were never uploaded, so they are simply let go.
+                if let (Ok(decoded), Some(fit)) = (&mut result, self.screen) {
+                    decoded.picture = decoded.picture.trimmed(fit).0;
+                }
+                self.nearby[index].state = Ahead::Done(result);
+            }
             // Too large to decode ahead.
             None => {
                 self.nearby.remove(index);

@@ -120,6 +120,9 @@ pub struct Picture {
     /// How the pixels are laid out, to read them back from `levels[0]`.
     color: ColorType,
     size: (u32, u32),
+    /// Only the display textures up to screen size are kept (see
+    /// [`Picture::trimmed`]): enough to show it fitted, not to edit or save it.
+    pub partial: bool,
 }
 
 impl Picture {
@@ -132,7 +135,24 @@ impl Picture {
             size: (image.width(), image.height()),
             source: (!exact).then_some(image),
             levels,
+            partial: false,
         }
+    }
+
+    /// The picture with only what showing it fitted into `fit` (device
+    /// pixels) needs: the smallest texture at least as wide as it appears
+    /// there, and those below it. The larger textures and any kept pixels are
+    /// let go, and returned so textures already uploaded can be freed.
+    /// Unchanged if it would need the full-size texture anyway.
+    pub fn trimmed(&self, fit: (u32, u32)) -> (Picture, Vec<Arc<RenderImage>>) {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let shown = (fit.0 as f32).min(fit.1 as f32 * w / h);
+        let first = self.levels.iter().rposition(|level| level.size(0).width.0 as f32 >= shown).unwrap_or(0);
+        if first == 0 {
+            return (self.clone(), Vec::new());
+        }
+        let picture = Picture { source: None, levels: self.levels[first..].to_vec(), partial: true, ..self.clone() };
+        (picture, self.levels[..first].to_vec())
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -143,6 +163,7 @@ impl Picture {
     /// texture read back into the image's own layout (exact, and a single
     /// parallel pass). Run it off the UI thread.
     pub fn image(&self) -> Arc<DynamicImage> {
+        assert!(!self.partial, "a picture kept at screen size is decoded in full before its pixels are used");
         if let Some(source) = &self.source {
             return source.clone();
         }
@@ -151,9 +172,10 @@ impl Picture {
         Arc::new(from_bgra(bytes, self.size.0, self.size.1, self.color))
     }
 
-    /// Whether two pictures are the same pixels (one is a clone of the other).
+    /// Whether two pictures are the same pixels: one is a clone of the other,
+    /// or [trimmed](Picture::trimmed) from it (which keeps the smallest texture).
     pub fn same(&self, other: &Picture) -> bool {
-        Arc::ptr_eq(&self.levels[0], &other.levels[0])
+        Arc::ptr_eq(self.levels.last().expect("a level"), other.levels.last().expect("a level"))
     }
 
     /// The picture a quarter turn round. The display textures are turned as
@@ -175,7 +197,7 @@ impl Picture {
                     .collect()
             },
         );
-        Picture { source, levels, color: self.color, size: (self.size.1, self.size.0) }
+        Picture { source, levels, color: self.color, size: (self.size.1, self.size.0), partial: self.partial }
     }
 
     /// The smallest texture still at least `device_width` pixels wide.
@@ -629,6 +651,22 @@ mod tests {
         let picture = Picture::new(huge);
         assert!(picture.source.is_some());
         assert_eq!(picture.size(), (MAX_TEXTURE + 2, 2));
+    }
+
+    #[test]
+    fn trimming_keeps_what_fitting_on_screen_needs() {
+        let picture = Picture::new(DynamicImage::ImageRgba8(RgbaImage::new(400, 200)));
+        // Fitted into 150×1000 it shows 150 wide: the 200 px level and below stay.
+        let (trimmed, dropped) = picture.trimmed((150, 1000));
+        let widths = |p: &Picture| p.levels.iter().map(|l| l.size(0).width.0).collect::<Vec<_>>();
+        assert_eq!(widths(&trimmed), [200, 100]);
+        assert_eq!(dropped.len(), 1);
+        assert!(trimmed.partial && trimmed.same(&picture));
+        assert_eq!(trimmed.size(), (400, 200));
+        // A window as large as the image keeps it whole.
+        let (whole, dropped) = picture.trimmed((1000, 1000));
+        assert!(!whole.partial && dropped.is_empty());
+        assert_eq!(widths(&whole), [400, 200, 100]);
     }
 
     #[test]
