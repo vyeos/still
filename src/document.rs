@@ -23,7 +23,10 @@ const MAX_TEXTURE: u32 = 8192;
 /// Smaller display textures stop once their longest side would drop below this.
 const MIN_LEVEL: u32 = 96;
 
-const JPEG_QUALITY: u8 = 92;
+/// The highest JPEG quality: every quantization step is 1 and color isn't
+/// subsampled, so saving over a JPEG again and again barely changes it. Files
+/// come out larger than at the usual 90 or so.
+const JPEG_QUALITY: u8 = 100;
 
 /// A lossless change to the image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
