@@ -24,8 +24,9 @@ use gpui::{prelude::*, *};
 use crate::document;
 use crate::theme::{self, UI_FONT};
 use crate::viewer::Viewer;
+use crate::viewer::zoom::EntryKey;
 use crate::viewer::keys::{
-    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, RotateCcw, RotateCw, Save, SwapAspect, ToggleCrop,
+    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, Quit, RotateCcw, RotateCw, Save, SwapAspect, ToggleCrop,
     ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
@@ -37,9 +38,30 @@ impl Render for Viewer {
         let hide_cursor = fullscreen && !self.chrome_visible;
         let this = cx.entity().downgrade();
 
+        let typing = self.zoom_entry.is_some();
+
         div()
             .id("viewer")
-            .key_context("Viewer")
+            // While a zoom level is typed, the viewer's shortcuts (1, 0, -, R…) are off:
+            // GPUI matches bindings before key listeners see the key.
+            .key_context(if typing { "ZoomEntry" } else { "Viewer" })
+            .when(typing, |d| {
+                d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let stroke = &event.keystroke;
+                    let key = match stroke.key.as_str() {
+                        "enter" => EntryKey::Enter,
+                        "escape" => EntryKey::Escape,
+                        "backspace" => EntryKey::Backspace,
+                        _ if stroke.modifiers.control || stroke.modifiers.platform || stroke.modifiers.alt => return,
+                        _ => match stroke.key_char.as_deref().and_then(|s| s.chars().next()) {
+                            Some(c) => EntryKey::Char(c),
+                            None => return,
+                        },
+                    };
+                    cx.stop_propagation();
+                    this.zoom_entry_key(key, window, cx);
+                }))
+            })
             .size_full()
             .flex()
             .flex_col()
@@ -48,9 +70,9 @@ impl Render for Viewer {
             .text_size(px(theme::UI_SIZE))
             .text_color(theme::text())
             .when(hide_cursor, |d| d.cursor(CursorStyle::None))
-            .on_action(cx.listener(|this, _: &Open, _, cx| this.prompt_open(cx)))
-            .on_action(cx.listener(|this, _: &Prev, _, cx| this.step_file(-1, cx)))
-            .on_action(cx.listener(|this, _: &Next, _, cx| this.step_file(1, cx)))
+            .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
+            .on_action(cx.listener(|this, _: &Prev, window, cx| this.step_file(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &Next, window, cx| this.step_file(1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.step_zoom(1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.step_zoom(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_to(None, None, window, cx)))
@@ -62,14 +84,16 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
             .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
-            .on_action(cx.listener(|this, _: &Save, _, cx| this.prompt_save(cx)))
+            .on_action(cx.listener(|this, _: &Save, window, cx| this.prompt_save(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            // Handled here rather than app-wide so unsaved edits are asked about first.
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.leave_then(window, cx, |_, _, cx| cx.quit())))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 if let Some(path) = paths.paths().first() {
-                    this.open(path.clone(), cx);
+                    this.open_checked(path.clone(), window, cx);
                 }
             }))
             // Window-wide pointer tracking: drags keep working outside the stage.

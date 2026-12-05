@@ -50,8 +50,6 @@ Drawn for the app in a hairline style, in `assets/icons`.
 - `stroke-width="1.5"`, `stroke-linecap="square"`, `stroke-linejoin="miter"`,
   `fill="none"`. Corners are sharp. Curves only where the object is round
   (the rotate arrows, the magnifier).
-- The large picture on the empty screen gets a thinner stroke (0.5) so the
-  lines stay hairlines at that size.
 - Colors come from the element (`text_color`), never from the SVG.
 - The window caption buttons (minimize, maximize, close) are thinner still
   (1 px) and follow the platform's look.
@@ -126,15 +124,16 @@ only.
   caption buttons.
 - **Bottom bar:** browse and edit controls on the left (previous, next, the
   position in the folder, rotate, crop, undo, save), view controls on the
-  right (zoom out, zoom level, zoom in, fit, full screen).
+  right (zoom out, zoom level, zoom in, actual size, fit, full screen). Click
+  the zoom level to type a percentage; Enter applies it, Esc backs out.
 - **Crop mode** swaps the bottom bar for the crop controls: label, aspect
   chips, orientation swap, the crop size in pixels, Cancel and Apply. The
   image gets a margin so every handle can be reached; outside the crop is
   shaded, inside shows rule-of-thirds lines, and the frame and its eight
   square handles are drawn in the accent.
 - **Empty state:** small accent label, one headline, one sentence, a primary
-  button with its shortcut inside, a secondary button, and a large faint
-  picture to the right.
+  button with its shortcut inside, a secondary button, and the Still mark,
+  large and faint, to the right and centered vertically.
 - **Panels** (shortcuts) slide over the content from the right edge, with a
   scrim behind.
 - In full screen, both bars hide after a moment of no mouse movement, and

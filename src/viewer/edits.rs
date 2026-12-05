@@ -1,4 +1,5 @@
-//! Rotate, crop and undo, run in the background one at a time, and saving a copy.
+//! Rotate, crop and undo, run in the background one at a time, saving a copy,
+//! and asking before unsaved edits are left behind.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +13,9 @@ use crate::document::{self, Edit, Picture};
 /// How many crops keep the picture from before them, for an instant undo.
 /// Each costs a full picture of memory; older crops undo by replaying.
 const KEEP_BEFORE: usize = 2;
+
+/// What to do once a save goes through (see [`Viewer::leave_then`]).
+type AfterSave = Box<dyn FnOnce(&mut Viewer, &mut Window, &mut Context<Viewer>)>;
 
 /// Pixel work done in the background, one job at a time, in order.
 #[derive(Clone, Copy)]
@@ -146,8 +150,67 @@ impl Viewer {
         self.queue(Job::Undo, cx);
     }
 
-    /// Saves the edited image under a new name (or over the file, if picked).
-    pub(crate) fn prompt_save(&mut self, cx: &mut Context<Self>) {
+    /// The open image has rotations or crops that aren't in any file yet.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.edited())
+    }
+
+    /// Runs `then` (open another image, quit…) once the open image's edits are
+    /// saved or let go. With unsaved edits it asks first: Save runs `then` after
+    /// a successful save, Don't save runs it straight away, Cancel drops it.
+    pub(crate) fn leave_then(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.unsaved() {
+            return then(self, window, cx);
+        }
+        if self.asking {
+            return;
+        }
+        let name = self.doc.as_ref().map(|d| file_name(&d.path)).unwrap_or_default();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Save your edits to {name}?"),
+            Some("Rotations and crops you haven't saved are lost if you leave this image."),
+            &[PromptButton::ok("Save…"), PromptButton::new("Don't save"), PromptButton::cancel("Cancel")],
+            cx,
+        );
+        self.asking = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await.ok();
+            this.update_in(cx, |viewer, window, cx| {
+                viewer.asking = false;
+                match answer {
+                    Some(0) => viewer.save_then(window, cx, Some(Box::new(then))),
+                    Some(1) => then(viewer, window, cx),
+                    _ => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The window's close button (or Alt F4): closes at once without unsaved
+    /// edits, otherwise asks and keeps the window open until answered.
+    pub(crate) fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.unsaved() {
+            return true;
+        }
+        self.leave_then(window, cx, |_, window, _| window.remove_window());
+        false
+    }
+
+    pub(crate) fn prompt_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_then(window, cx, None);
+    }
+
+    /// Saves the edited image under a new name (or over the file, if picked),
+    /// then runs `after` if the save went through.
+    fn save_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
         if self.saving || self.busy() {
             return;
         }
@@ -159,7 +222,7 @@ impl Viewer {
         let image = doc.picture.image.clone();
         let generation = self.load_gen;
         let target = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
             this.update(cx, |viewer, cx| {
                 viewer.saving = true;
@@ -173,10 +236,15 @@ impl Viewer {
                     async move { document::save(&image, &path) }
                 })
                 .await;
-            this.update(cx, |viewer, cx| {
+            this.update_in(cx, |viewer, window, cx| {
                 viewer.saving = false;
                 match result {
-                    Ok(bytes) => viewer.saved(path, image, bytes, generation, cx),
+                    Ok(bytes) => {
+                        viewer.saved(path, image, bytes, generation, cx);
+                        if let Some(after) = after {
+                            after(viewer, window, cx);
+                        }
+                    }
                     Err(err) => viewer.show_osd(format!("Couldn't save: {err}"), cx),
                 }
                 cx.notify();

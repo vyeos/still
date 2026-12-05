@@ -31,7 +31,7 @@ src/
     mod.rs          the state: `Viewer`, `Doc`, `Step`, `Status`, `Drag`
     keys.rs         actions, key bindings, the shortcut list
     files.rs        opening, folder listing, decoding ahead
-    edits.rs        the edit queue, undo, saving a copy
+    edits.rs        the edit queue, undo, saving a copy, the unsaved-edits prompt
     crop_mode.rs    crop mode and screen/image coordinate conversion
     zoom.rs         layout, zoom stops, zooming around a point
     pointer.rs      clicks, drags, the wheel
@@ -147,6 +147,12 @@ the same idea as Leaf's `render_generation`.
 
 The file on disk is never changed: Save writes a copy, after which the copy
 is the original and the history starts again.
+
+Leaving an image with unsaved edits asks first (Save… / Don't save / Cancel).
+Every way out goes through `Viewer::leave_then`: open, drop, previous / next,
+`Ctrl Q` / `Ctrl W`, "Open with" on macOS, and the window's close button
+(`on_window_should_close`). Save runs the deferred step only once the copy is
+written; cancelling the save dialog or a failed save keeps the image open.
 
 ## Shared code: `src/family`
 

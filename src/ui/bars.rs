@@ -122,6 +122,7 @@ impl Viewer {
         let ready = self.doc.is_some();
         let now = self.layout_now(window);
         let fit_mode = self.zoom.is_none();
+        let actual = ready && now.is_some_and(|l| (l.zoom - 1.).abs() < 0.001);
         let index = self.file_index().filter(|_| self.files.len() > 1);
         let browsable = index.is_some();
         let edited = self.doc.as_ref().is_some_and(|d| d.edited());
@@ -139,12 +140,12 @@ impl Viewer {
             .child(
                 icon_button("prev", "prev", false, browsable)
                     .tooltip(tip("Previous image", Some("Left")))
-                    .on_click(cx.listener(|this, _, _, cx| this.step_file(-1, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.step_file(-1, window, cx))),
             )
             .child(
                 icon_button("next", "next", false, browsable)
                     .tooltip(tip("Next image", Some("Right")))
-                    .on_click(cx.listener(|this, _, _, cx| this.step_file(1, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.step_file(1, window, cx))),
             )
             .when_some(index, |d, i| {
                 d.child(
@@ -180,7 +181,7 @@ impl Viewer {
             .child(
                 icon_button("save", "save", false, ready)
                     .tooltip(tip("Save a copy", Some(SAVE_KEYS)))
-                    .on_click(cx.listener(|this, _, _, cx| this.prompt_save(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.prompt_save(window, cx))),
             )
             .child(div().flex_1())
             .child(
@@ -188,30 +189,16 @@ impl Viewer {
                     .tooltip(tip("Zoom out", Some("-")))
                     .on_click(cx.listener(|this, _, window, cx| this.step_zoom(-1, window, cx))),
             )
-            .child(
-                div()
-                    .id("zoom-level")
-                    .w(px(58.))
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(3.))
-                    .font_family(MONO_FONT)
-                    .text_size(px(12.))
-                    .text_color(if ready { theme::text_muted() } else { theme::text_faint() })
-                    .when(ready, |d| {
-                        d.cursor_pointer()
-                            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                            .tooltip(tip("Actual size", Some("1")))
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_actual_size(None, window, cx)))
-                    })
-                    .child(now.map(|l| format_zoom(l.zoom)).unwrap_or_else(|| "–".into())),
-            )
+            .child(self.render_zoom_level(now.map(|l| l.zoom), ready, cx))
             .child(
                 icon_button("zoom-in", "zoom-in", false, ready)
                     .tooltip(tip("Zoom in", Some("+")))
                     .on_click(cx.listener(|this, _, window, cx| this.step_zoom(1, window, cx))),
+            )
+            .child(
+                icon_button("actual-size", "actual-size", actual, ready)
+                    .tooltip(tip("Actual size", Some("1")))
+                    .on_click(cx.listener(|this, _, window, cx| this.zoom_to(Some(1.), None, window, cx))),
             )
             .child(
                 icon_button("fit", "fit", ready && fit_mode, ready)
@@ -224,5 +211,54 @@ impl Viewer {
                     .tooltip(tip(if self.fullscreen { "Exit full screen" } else { "Full screen" }, Some("F")))
                     .on_click(cx.listener(|_, _, window, _| window.toggle_fullscreen())),
             )
+    }
+
+    /// The zoom level; click it to type one. Typing shows the text selected at
+    /// first (the next key replaces it), then a caret after it.
+    fn render_zoom_level(&self, zoom: Option<f32>, ready: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = div()
+            .id("zoom-level")
+            .w(px(64.))
+            .h(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(3.))
+            .font_family(MONO_FONT)
+            .text_size(px(12.));
+
+        match (&self.zoom_entry, ready) {
+            (Some(entry), true) => field
+                .bg(theme::stage())
+                .border_1()
+                .border_color(theme::accent())
+                .text_color(theme::text())
+                .cursor(CursorStyle::IBeam)
+                // Clicking anywhere else applies what was typed.
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit_zoom_entry(window, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .when(entry.fresh, |d| d.bg(theme::accent_subtle()).rounded(px(2.)))
+                                .child(entry.text.clone()),
+                        )
+                        .when(!entry.fresh, |d| d.child(div().w(px(1.)).h(px(14.)).bg(theme::accent())))
+                        .child(div().text_color(theme::text_faint()).child("%")),
+                )
+                .into_any_element(),
+            _ => field
+                .text_color(if ready { theme::text_muted() } else { theme::text_faint() })
+                .when(ready, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                        .tooltip(tip("Set zoom level", None))
+                        .on_click(cx.listener(|this, _, window, cx| this.begin_zoom_entry(window, cx)))
+                })
+                .child(zoom.map(format_zoom).unwrap_or_else(|| "–".into()))
+                .into_any_element(),
+        }
     }
 }

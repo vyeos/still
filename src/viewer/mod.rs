@@ -4,7 +4,8 @@
 //!
 //! - [`keys`]: actions, key bindings and the shortcut list
 //! - [`files`]: opening files and stepping through the folder
-//! - [`edits`]: rotate, crop and undo in the background, and saving a copy
+//! - [`edits`]: rotate, crop and undo in the background, saving a copy, and
+//!   asking before unsaved edits are left
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zoom stops, zooming around a point
 //! - [`pointer`]: clicks, drags and the wheel
@@ -109,11 +110,15 @@ pub struct Viewer {
     pub(crate) jobs: VecDeque<Job>,
     pub(crate) running: Option<Task<()>>,
     pub(crate) saving: bool,
+    /// The "save your edits?" prompt is up.
+    pub(crate) asking: bool,
     /// Textures no longer shown; freed from the GPU atlas on the next render.
     pub(crate) retired: Vec<Arc<RenderImage>>,
 
     /// Device pixels per image pixel; `None` fits the image to the window.
     pub(crate) zoom: Option<f32>,
+    /// The zoom level being typed in the bottom bar, if any.
+    pub(crate) zoom_entry: Option<zoom::ZoomEntry>,
     /// Offset of the image's center from the stage's center, in logical pixels.
     pub(crate) pan: (f32, f32),
     /// The stage's bounds from the last paint, for pointer math.
@@ -164,8 +169,10 @@ impl Viewer {
             jobs: VecDeque::new(),
             running: None,
             saving: false,
+            asking: false,
             retired: Vec::new(),
             zoom: None,
+            zoom_entry: None,
             pan: (0., 0.),
             stage: Rc::default(),
             drag: None,

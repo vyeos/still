@@ -14,8 +14,8 @@ macro_rules! icons {
 }
 
 icons!(
-    "alert", "check", "close", "crop", "fit", "folder", "fullscreen", "fullscreen-exit", "still", "keyboard",
-    "next", "picture", "prev", "rotate", "rotate-ccw", "save", "settings", "swap", "undo", "win-close", "win-max", "win-min",
+    "actual-size", "alert", "check", "close", "crop", "fit", "folder", "fullscreen", "fullscreen-exit", "still", "keyboard",
+    "next", "prev", "rotate", "rotate-ccw", "save", "settings", "swap", "undo", "win-close", "win-max", "win-min",
     "win-restore", "zoom-in", "zoom-out",
 );
 

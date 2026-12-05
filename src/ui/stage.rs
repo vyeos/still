@@ -103,12 +103,15 @@ impl Viewer {
             .flex()
             .items_center()
             .child(
-                // Oversized picture outline as quiet texture, pushed off to the right.
+                // The oversized Still mark as quiet texture, pushed off to the right.
                 div()
                     .absolute()
+                    .top_0()
+                    .bottom_0()
                     .right(relative(0.08))
-                    .top(relative(0.18))
-                    .child(svg().path("icons/picture.svg").size(px(240.)).text_color(theme::hover())),
+                    .flex()
+                    .items_center()
+                    .child(svg().path("icons/still.svg").size(px(240.)).text_color(theme::hover())),
             )
             .child(
                 div()
@@ -138,7 +141,7 @@ impl Viewer {
                             .gap(px(8.))
                             .child(
                                 primary_button("open-file", "folder", "Open file", Some(OPEN_KEYS))
-                                    .on_click(cx.listener(|this, _, _, cx| this.prompt_open(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                             )
                             .child(
                                 ghost_button("show-help", "Shortcuts", None)
@@ -201,7 +204,7 @@ impl Viewer {
                 .child(
                     div().mt(px(8.)).flex().child(
                         primary_button("open-other", "folder", "Open another file", Some(OPEN_KEYS))
-                            .on_click(cx.listener(|this, _, _, cx| this.prompt_open(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                     ),
                 ),
         )

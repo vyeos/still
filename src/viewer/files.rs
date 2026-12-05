@@ -247,17 +247,22 @@ impl Viewer {
         }));
     }
 
-    pub(crate) fn prompt_open(&mut self, cx: &mut Context<Self>) {
+    /// Opens `path` once any unsaved edits to the open image are dealt with.
+    pub(crate) fn open_checked(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_then(window, cx, move |viewer, _, cx| viewer.open(path, cx));
+    }
+
+    pub(crate) fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Open".into()),
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 if let Some(path) = paths.into_iter().next() {
-                    this.update(cx, |viewer, cx| viewer.open(path, cx)).ok();
+                    this.update_in(cx, |viewer, window, cx| viewer.open_checked(path, window, cx)).ok();
                 }
             }
         })
@@ -271,7 +276,9 @@ impl Viewer {
     }
 
     /// Opens the next (`1`) or previous (`-1`) image in the folder, wrapping around.
-    pub(crate) fn step_file(&mut self, direction: isize, cx: &mut Context<Self>) {
+    /// The next image is picked before asking about unsaved edits: saving them
+    /// as a new file moves the window to that file and its fresh folder listing.
+    pub(crate) fn step_file(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.files.len() < 2 {
             return;
         }
@@ -279,7 +286,9 @@ impl Viewer {
         let len = self.files.len() as isize;
         let next = (index as isize + direction).rem_euclid(len) as usize;
         let path = self.files[next].clone();
-        self.direction = direction;
-        self.open(path, cx);
+        self.leave_then(window, cx, move |viewer, _, cx| {
+            viewer.direction = direction;
+            viewer.open(path, cx);
+        });
     }
 }

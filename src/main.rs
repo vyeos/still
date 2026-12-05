@@ -84,6 +84,11 @@ fn main() {
                 let view = cx.new(|cx| Viewer::new(initial, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus);
+                // The close button and Alt F4 ask about unsaved edits first.
+                let viewer = view.downgrade();
+                window.on_window_should_close(cx, move |window, cx| {
+                    viewer.update(cx, |viewer, cx| viewer.should_close(window, cx)).unwrap_or(true)
+                });
                 view
             })
             .expect("failed to open window");
@@ -94,7 +99,7 @@ fn main() {
                 let Some(path) = urls.iter().find_map(|url| platform::file_url_to_path(url)) else {
                     continue;
                 };
-                let _ = window.update(cx, |viewer, _, cx| viewer.open(path, cx));
+                let _ = window.update(cx, |viewer, window, cx| viewer.open_checked(path, window, cx));
             }
         })
         .detach();

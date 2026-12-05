@@ -19,7 +19,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Rotate | 90° either way |
 | Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
 | Details | Dimensions, format and file size in the title bar; the crop size while cropping |
-| Save | Edits never touch the original until you save: **Save a copy** writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO) |
+| Save | Edits never touch the original until you save: **Save a copy** writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Leaving an edited image without saving asks first |
 | Undo | Every rotate and crop, back to the original |
 | Shortcuts | Press `?` in the app for the full list |
 | Themes | Charcoal, Midnight, Graphite or the light Paper, in any accent, for all three apps or just this one (`Ctrl ,`). A saved theme shows up in Still, Reel and Leaf; export it as a `.theme` file to share, or import one you're sent |

@@ -97,7 +97,7 @@ impl Viewer {
                         icon_button("tb-open", "folder", false, true)
                             .occlude()
                             .tooltip(tip("Open file", Some(OPEN_KEYS)))
-                            .on_click(cx.listener(|this, _, _, cx| this.prompt_open(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
                     )
                     .child(
                         icon_button("tb-help", "keyboard", self.help, true)
