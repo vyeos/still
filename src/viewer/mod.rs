@@ -48,8 +48,9 @@ pub enum Status {
 /// The image on screen and what is known about its file.
 pub struct Doc {
     pub path: PathBuf,
-    /// The image as it is on disk. Undo falls back to replaying `history` on it.
-    pub original: Arc<DynamicImage>,
+    /// The image as it is on disk, kept from the first edit on (until then
+    /// `picture` is it). Undo falls back to replaying `history` on it.
+    pub original: Option<Arc<DynamicImage>>,
     pub picture: Picture,
     pub history: Vec<Step>,
     pub format: Option<ImageFormat>,
@@ -62,7 +63,7 @@ pub struct Doc {
 impl Doc {
     fn new(path: PathBuf, decoded: Decoded) -> Self {
         let Decoded { picture, format, bytes, modified } = decoded;
-        Self { path, original: picture.image.clone(), picture, history: Vec::new(), format, bytes, modified }
+        Self { path, original: None, picture, history: Vec::new(), format, bytes, modified }
     }
 
     pub fn edited(&self) -> bool {

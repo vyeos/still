@@ -76,41 +76,44 @@ impl Viewer {
         let Some(job) = self.jobs.pop_front() else { return };
         let generation = self.load_gen;
         let picture = doc.picture.clone();
+        // The first edit also reads out the image as it is now, for undo to replay from.
+        let keep_original = doc.original.is_none();
         let work = match job {
-            Job::Apply(edit @ (Edit::RotateCw | Edit::RotateCcw)) => {
-                cx.background_executor().spawn(async move { picture.rotated(edit == Edit::RotateCw) })
-            }
-            Job::Apply(edit) => {
-                cx.background_executor().spawn(async move { Picture::new(edit.apply(&picture.image)) })
-            }
+            Job::Apply(edit @ (Edit::RotateCw | Edit::RotateCcw)) => cx.background_executor().spawn(async move {
+                rayon::join(|| picture.rotated(edit == Edit::RotateCw), || keep_original.then(|| picture.image()))
+            }),
+            Job::Apply(edit) => cx.background_executor().spawn(async move {
+                let image = picture.image();
+                (Picture::new(edit.apply(&image)), keep_original.then_some(image))
+            }),
             Job::Undo => {
                 let Some(step) = doc.history.last() else {
                     self.show_osd("Nothing to undo", cx);
                     return self.run_next_job(cx);
                 };
                 if let Some(before) = step.before.clone() {
-                    self.finish_job(job, before, cx);
+                    self.finish_job(job, before, None, cx);
                     return self.run_next_job(cx);
                 }
                 match step.edit.inverse() {
-                    Some(inverse) => {
-                        cx.background_executor().spawn(async move { picture.rotated(inverse == Edit::RotateCw) })
-                    }
+                    Some(inverse) => cx
+                        .background_executor()
+                        .spawn(async move { (picture.rotated(inverse == Edit::RotateCw), None) }),
                     None => {
-                        let original = doc.original.clone();
+                        let original = doc.original.clone().expect("an edited image keeps its original");
                         let edits: Vec<Edit> = doc.history[..doc.history.len() - 1].iter().map(|s| s.edit).collect();
                         cx.background_executor()
-                            .spawn(async move { Picture::new(document::replay(&original, &edits)) })
+                            .spawn(async move { (Picture::new(document::replay(&original, &edits)), None) })
                     }
                 }
             }
         };
         self.running = Some(cx.spawn(async move |this, cx| {
-            let picture = work.await;
+            let (picture, original) = work.await;
             this.update(cx, |viewer, cx| {
                 viewer.running = None;
                 if viewer.load_gen == generation {
-                    viewer.finish_job(job, picture, cx);
+                    viewer.finish_job(job, picture, original, cx);
                 }
                 viewer.run_next_job(cx);
                 cx.notify();
@@ -120,9 +123,12 @@ impl Viewer {
         cx.notify();
     }
 
-    fn finish_job(&mut self, job: Job, picture: Picture, cx: &mut Context<Self>) {
+    fn finish_job(&mut self, job: Job, picture: Picture, original: Option<Arc<DynamicImage>>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_mut() else { return };
         let old = std::mem::replace(&mut doc.picture, picture);
+        if doc.original.is_none() {
+            doc.original = original;
+        }
         let message = match job {
             Job::Apply(edit) => {
                 let before = edit.inverse().is_none().then(|| old.clone());
@@ -142,10 +148,14 @@ impl Viewer {
             }
             Job::Undo => {
                 doc.history.pop();
+                if doc.history.is_empty() {
+                    // Back to the file's pixels: `picture` is the original again.
+                    doc.original = None;
+                }
                 Some("Undone".to_string())
             }
         };
-        let before = (old.image.width() as f32, old.image.height() as f32);
+        let before = (old.size().0 as f32, old.size().1 as f32);
         self.retired.extend(old.levels);
         // A rotation while cropping turns the crop rectangle with the image.
         if let (Some(crop), Job::Apply(edit @ (Edit::RotateCw | Edit::RotateCcw))) = (self.crop.as_mut(), job) {
@@ -251,8 +261,8 @@ impl Viewer {
         if !document::can_save(&doc.path) {
             return self.save_as_then(window, cx, after);
         }
-        let (path, image, generation) = (doc.path.clone(), doc.picture.image.clone(), self.load_gen);
-        self.write(path, image, generation, after, window, cx);
+        let (path, picture, generation) = (doc.path.clone(), doc.picture.clone(), self.load_gen);
+        self.write(path, picture, generation, after, window, cx);
     }
 
     /// Asks for a new name (or the file itself, if picked), writes the image
@@ -266,21 +276,21 @@ impl Viewer {
         let stem = doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
         let ext = doc.path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "png".into());
         let suggested = format!("{stem}-edited.{ext}");
-        let image = doc.picture.image.clone();
+        let picture = doc.picture.clone();
         let generation = self.load_gen;
         let target = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else { return };
-            this.update_in(cx, |viewer, window, cx| viewer.write(path, image, generation, after, window, cx)).ok();
+            this.update_in(cx, |viewer, window, cx| viewer.write(path, picture, generation, after, window, cx)).ok();
         })
         .detach();
     }
 
-    /// Writes `image` to `path` in the background, then shows the file.
+    /// Writes `picture` to `path` in the background, then shows the file.
     fn write(
         &mut self,
         path: PathBuf,
-        image: Arc<DynamicImage>,
+        picture: Picture,
         generation: usize,
         after: Option<AfterSave>,
         window: &mut Window,
@@ -292,8 +302,8 @@ impl Viewer {
         self.saving = true;
         cx.notify();
         let work = cx.background_executor().spawn({
-            let (path, image) = (path.clone(), image.clone());
-            async move { document::save(&image, &path) }
+            let (path, picture) = (path.clone(), picture.clone());
+            async move { document::save(&picture.image(), &path) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
@@ -301,7 +311,7 @@ impl Viewer {
                 viewer.saving = false;
                 match result {
                     Ok(bytes) => {
-                        viewer.saved(path, image, bytes, generation, cx);
+                        viewer.saved(path, picture, bytes, generation, cx);
                         if let Some(after) = after {
                             after(viewer, window, cx);
                         }
@@ -316,17 +326,17 @@ impl Viewer {
     }
 
     /// After a save, the window shows the new file: its edits are now the original.
-    fn saved(&mut self, path: PathBuf, image: Arc<DynamicImage>, bytes: u64, generation: usize, cx: &mut Context<Self>) {
+    fn saved(&mut self, path: PathBuf, picture: Picture, bytes: u64, generation: usize, cx: &mut Context<Self>) {
         self.show_osd(format!("Saved {}", file_name(&path)), cx);
         if self.load_gen != generation {
             return;
         }
         let Some(doc) = self.doc.as_mut() else { return };
-        if !Arc::ptr_eq(&doc.picture.image, &image) {
+        if !doc.picture.same(&picture) {
             // Edited again while saving: keep those edits, only note the new file.
             return;
         }
-        doc.original = image;
+        doc.original = None;
         doc.history.clear();
         doc.format = ImageFormat::from_path(&path).ok();
         doc.bytes = bytes;

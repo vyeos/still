@@ -10,7 +10,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::RenderImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Pixel, RgbaImage};
+use image::{ColorType, DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Pixel, RgbaImage};
 use rayon::prelude::*;
 
 /// File extensions Still opens, and lists when stepping through a folder.
@@ -102,31 +102,66 @@ pub fn rotate_image(image: &DynamicImage, clockwise: bool) -> DynamicImage {
     }
 }
 
-/// An image ready to show: the pixels, plus display textures from full size down
-/// in halves, so a zoomed-out view samples a texture near its on-screen size
-/// instead of skipping most of the pixels of a huge one.
+/// An image ready to show: display textures from full size down in halves, so
+/// a zoomed-out view samples a texture near its on-screen size instead of
+/// skipping most of the pixels of a huge one.
+///
+/// The pixels themselves are kept apart from the textures only when the
+/// full-size texture can't give them back exactly: 16-bit and float images,
+/// and images larger than [`MAX_TEXTURE`]. For everything else (8-bit gray,
+/// RGB and RGBA up to 8,192 px, nearly every photo) the full-size texture *is*
+/// the image, and [`Picture::image`] reads it back when an edit or a save
+/// needs it. That saves 3 to 4 bytes a pixel for every picture held.
 #[derive(Clone)]
 pub struct Picture {
-    pub image: Arc<DynamicImage>,
+    /// The pixels, when `levels[0]` can't stand in for them.
+    source: Option<Arc<DynamicImage>>,
     pub levels: Vec<Arc<RenderImage>>,
+    /// How the pixels are laid out, to read them back from `levels[0]`.
+    color: ColorType,
+    size: (u32, u32),
 }
 
 impl Picture {
-    pub fn new(image: DynamicImage) -> Self {
+    pub fn new(image: impl Into<Arc<DynamicImage>>) -> Self {
+        let image = image.into();
         let levels = build_levels(&image);
-        Self { image: Arc::new(image), levels }
+        let exact = levels[0].size(0).width.0 as u32 == image.width() && texture_holds(image.color());
+        Self {
+            color: image.color(),
+            size: (image.width(), image.height()),
+            source: (!exact).then_some(image),
+            levels,
+        }
     }
 
     pub fn size(&self) -> (u32, u32) {
-        (self.image.width(), self.image.height())
+        self.size
+    }
+
+    /// The pixels, for edits and saving: the kept image, or the full-size
+    /// texture read back into the image's own layout (exact, and a single
+    /// parallel pass). Run it off the UI thread.
+    pub fn image(&self) -> Arc<DynamicImage> {
+        if let Some(source) = &self.source {
+            return source.clone();
+        }
+        let level = &self.levels[0];
+        let bytes = level.as_bytes(0).expect("a texture has one frame");
+        Arc::new(from_bgra(bytes, self.size.0, self.size.1, self.color))
+    }
+
+    /// Whether two pictures are the same pixels (one is a clone of the other).
+    pub fn same(&self, other: &Picture) -> bool {
+        Arc::ptr_eq(&self.levels[0], &other.levels[0])
     }
 
     /// The picture a quarter turn round. The display textures are turned as
     /// they are (an exact operation) instead of being built again from the
-    /// turned image, and the image and textures turn at the same time.
+    /// turned image, and a kept image turns at the same time.
     pub fn rotated(&self, clockwise: bool) -> Picture {
-        let (image, levels) = rayon::join(
-            || rotate_image(&self.image, clockwise),
+        let (source, levels) = rayon::join(
+            || self.source.as_ref().map(|image| Arc::new(rotate_image(image, clockwise))),
             || {
                 self.levels
                     .par_iter()
@@ -140,7 +175,7 @@ impl Picture {
                     .collect()
             },
         );
-        Picture { image: Arc::new(image), levels }
+        Picture { source, levels, color: self.color, size: (self.size.1, self.size.0) }
     }
 
     /// The smallest texture still at least `device_width` pixels wide.
@@ -325,6 +360,38 @@ fn to_bgra(image: &DynamicImage) -> RgbaImage {
         other => convert(other.to_rgba8().as_raw(), 4, &mut out, row, |s| [s[2], s[1], s[0], s[3]]),
     }
     RgbaImage::from_raw(w, h, out).expect("buffer matches its size")
+}
+
+/// Whether a BGRA texture holds every bit of an image in this layout.
+fn texture_holds(color: ColorType) -> bool {
+    matches!(color, ColorType::Rgb8 | ColorType::Rgba8 | ColorType::L8 | ColorType::La8)
+}
+
+/// The inverse of [`to_bgra`] for the layouts [`texture_holds`] accepts.
+fn from_bgra(bgra: &[u8], w: u32, h: u32, color: ColorType) -> DynamicImage {
+    fn convert(src: &[u8], w: u32, channels: usize, pixel: fn(&[u8], &mut [u8])) -> Vec<u8> {
+        let row = w as usize * 4;
+        let mut out = vec![0u8; src.len() / 4 * channels];
+        if row == 0 {
+            return out;
+        }
+        out.par_chunks_mut(w as usize * channels).zip(src.par_chunks(row)).for_each(|(dst, src)| {
+            for (d, s) in dst.chunks_exact_mut(channels).zip(src.chunks_exact(4)) {
+                pixel(s, d);
+            }
+        });
+        out
+    }
+    let built = match color {
+        ColorType::Rgb8 => ImageBuffer::from_raw(w, h, convert(bgra, w, 3, |s, d| d.copy_from_slice(&[s[2], s[1], s[0]])))
+            .map(DynamicImage::ImageRgb8),
+        ColorType::L8 => ImageBuffer::from_raw(w, h, convert(bgra, w, 1, |s, d| d[0] = s[0])).map(DynamicImage::ImageLuma8),
+        ColorType::La8 => ImageBuffer::from_raw(w, h, convert(bgra, w, 2, |s, d| d.copy_from_slice(&[s[0], s[3]])))
+            .map(DynamicImage::ImageLumaA8),
+        _ => ImageBuffer::from_raw(w, h, convert(bgra, w, 4, |s, d| d.copy_from_slice(&[s[2], s[1], s[0], s[3]])))
+            .map(DynamicImage::ImageRgba8),
+    };
+    built.expect("buffer matches its size")
 }
 
 /// Half size, each pixel the alpha-weighted mean of a 2x2 block. Works on any
@@ -529,7 +596,8 @@ mod tests {
         let image = DynamicImage::ImageRgba8(RgbaImage::from_fn(400, 200, |x, y| Rgba([x as u8, y as u8, (x ^ y) as u8, 255])));
         let turned = Picture::new(image.clone()).rotated(true);
         let rebuilt = Picture::new(image.rotate90());
-        assert_eq!(*turned.image, *rebuilt.image);
+        assert_eq!(*turned.image(), *rebuilt.image());
+        assert_eq!(turned.size(), rebuilt.size());
         assert_eq!(turned.levels.len(), rebuilt.levels.len());
         for (a, b) in turned.levels.iter().zip(&rebuilt.levels) {
             assert_eq!(a.size(0), b.size(0));
@@ -537,6 +605,30 @@ mod tests {
         }
         assert_eq!(Edit::RotateCw.inverse(), Some(Edit::RotateCcw));
         assert_eq!(Edit::Crop { x: 0, y: 0, w: 1, h: 1 }.inverse(), None);
+    }
+
+    #[test]
+    fn pixels_read_back_from_the_texture_exactly() {
+        let f = |x: u32, y: u32, k: u32| ((x * 31 + y * 17 + k * 59) % 256) as u8;
+        let images = [
+            DynamicImage::ImageRgb8(image::RgbImage::from_fn(9, 5, |x, y| image::Rgb([f(x, y, 0), f(x, y, 1), f(x, y, 2)]))),
+            DynamicImage::ImageRgba8(RgbaImage::from_fn(9, 5, |x, y| Rgba([f(x, y, 0), f(x, y, 1), f(x, y, 2), f(x, y, 3)]))),
+            DynamicImage::ImageLuma8(image::GrayImage::from_fn(9, 5, |x, y| image::Luma([f(x, y, 0)]))),
+            DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_fn(9, 5, |x, y| image::LumaA([f(x, y, 0), f(x, y, 1)]))),
+        ];
+        for image in images {
+            let picture = Picture::new(image.clone());
+            assert!(picture.source.is_none(), "{:?} should live in its texture", image.color());
+            assert_eq!(*picture.image(), image);
+            assert_eq!(*picture.rotated(false).image(), image.rotate270());
+        }
+        // Layouts a texture can't hold, and images past the cap, keep their pixels.
+        let deep = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(3, 2, image::Rgb([0x1234u16, 0, 9])));
+        assert_eq!(*Picture::new(deep.clone()).image(), deep);
+        let huge = DynamicImage::ImageLuma8(image::GrayImage::new(MAX_TEXTURE + 2, 2));
+        let picture = Picture::new(huge);
+        assert!(picture.source.is_some());
+        assert_eq!(picture.size(), (MAX_TEXTURE + 2, 2));
     }
 
     #[test]

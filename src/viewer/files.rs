@@ -7,7 +7,6 @@
 //! no longer a neighbour is dropped, which bounds the memory to two images.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::Result;
 use gpui::*;
@@ -15,8 +14,8 @@ use gpui::*;
 use super::{Doc, Status, Viewer, file_name};
 use crate::document::{self, Decoded, Picture};
 
-/// Images larger than this are not decoded ahead (each one costs about 8 bytes
-/// a pixel for the pixels and display textures together); they load when opened.
+/// Images larger than this are not decoded ahead (each one costs about 5.3 bytes
+/// a pixel for its display textures, more if it keeps its pixels too); they load when opened.
 const AHEAD_MAX_PIXELS: u64 = 36_000_000;
 
 /// An image near the open one, decoded or being decoded.
@@ -208,7 +207,7 @@ impl Viewer {
     /// Whether `picture` (by its textures) is kept nearby.
     fn nearby_holds(&self, picture: &Picture) -> bool {
         self.nearby.iter().any(|n| match &n.state {
-            Ahead::Done(Ok(decoded)) => Arc::ptr_eq(&decoded.picture.levels[0], &picture.levels[0]),
+            Ahead::Done(Ok(decoded)) => decoded.picture.same(picture),
             _ => false,
         })
     }
@@ -216,7 +215,7 @@ impl Viewer {
     /// Lets go of a nearby image, freeing its textures if they were ever shown.
     fn retire_nearby(&mut self, entry: Nearby) {
         if let Ahead::Done(Ok(decoded)) = entry.state {
-            let shown = self.doc.as_ref().is_some_and(|d| Arc::ptr_eq(&d.picture.levels[0], &decoded.picture.levels[0]));
+            let shown = self.doc.as_ref().is_some_and(|d| d.picture.same(&decoded.picture));
             if !shown {
                 self.retired.extend(decoded.picture.levels);
             }
