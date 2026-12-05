@@ -32,6 +32,11 @@ pub const OPEN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd O" } else { "Ctr
 pub const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctrl S" };
 pub const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
 pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
+pub const ZOOM_IN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd =" } else { "Ctrl =" };
+pub const ZOOM_OUT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd -" } else { "Ctrl -" };
+pub const ZOOM_KEYS: &str = if cfg!(target_os = "macos") { "Cmd = / Cmd -" } else { "Ctrl = / Ctrl -" };
+pub const FIT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd 0" } else { "Ctrl 0" };
+pub const ACTUAL_KEYS: &str = if cfg!(target_os = "macos") { "Cmd 1" } else { "Ctrl 1" };
 
 /// (key, description) pairs shown in the shortcuts panel, grouped.
 pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
@@ -54,11 +59,11 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "View",
         &[
-            ("+ / -", "Zoom in / out"),
+            (ZOOM_KEYS, "Zoom in / out"),
             ("Wheel", "Zoom at the pointer"),
             ("Drag", "Pan a zoomed image"),
-            ("0", "Fit to window"),
-            ("1", "Actual size"),
+            (FIT_KEYS, "Fit to window"),
+            (ACTUAL_KEYS, "Actual size"),
             ("Double-click", "Fit / actual size"),
             ("F / F11", "Full screen"),
             ("?", "This panel"),
@@ -75,15 +80,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Next, ctx),
         KeyBinding::new("pageup", Prev, ctx),
         KeyBinding::new("pagedown", Next, ctx),
-        KeyBinding::new("=", ZoomIn, ctx),
-        KeyBinding::new("+", ZoomIn, ctx),
-        KeyBinding::new("shift-=", ZoomIn, ctx),
         KeyBinding::new("secondary-=", ZoomIn, ctx),
-        KeyBinding::new("-", ZoomOut, ctx),
         KeyBinding::new("secondary--", ZoomOut, ctx),
-        KeyBinding::new("0", ZoomFit, ctx),
         KeyBinding::new("secondary-0", ZoomFit, ctx),
-        KeyBinding::new("1", ZoomActual, ctx),
+        KeyBinding::new("secondary-1", ZoomActual, ctx),
         KeyBinding::new("r", RotateCw, ctx),
         KeyBinding::new("shift-r", RotateCcw, ctx),
         KeyBinding::new("secondary-z", Undo, ctx),
@@ -95,7 +95,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("x", SwapAspect, Some("Crop")),
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
-        KeyBinding::new("alt-enter", ToggleFullscreen, ctx),
         KeyBinding::new("escape", Escape, ctx),
         KeyBinding::new("shift-/", ToggleHelp, ctx),
         KeyBinding::new("?", ToggleHelp, ctx),

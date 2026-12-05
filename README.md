@@ -31,21 +31,22 @@ A minimal, fast image viewer for the desktop, written in Rust with
 
 ## Shortcuts
 
-On macOS, Ctrl is ⌘.
+On macOS, Ctrl is ⌘. Full screen, zoom and the shortcuts panel use the same
+keys in Still, Reel and Leaf.
 
 | Key | Action |
 | --- | --- |
 | `Ctrl O` | Open file |
 | `←` `→` | Previous / next image in the folder |
-| `+` `-` / wheel | Zoom in / out |
-| `0` / `1` | Fit to window / actual size (double-click toggles) |
+| `Ctrl =` `Ctrl -` / wheel | Zoom in / out |
+| `Ctrl 0` / `Ctrl 1` | Fit to window / actual size (double-click toggles) |
 | `R` / `Shift R` | Rotate right / left |
 | `C` | Crop: drag to move, resize or redraw the frame |
 | `A` / `X` | While cropping: next aspect ratio / portrait or landscape |
 | `Enter` / `Esc` | Apply / cancel the crop |
 | `Ctrl Z` | Undo |
 | `Ctrl S` | Save a copy |
-| `F` / `F11` | Full screen |
+| `F` / `F11` | Full screen (`Esc` leaves it) |
 | `?` | All shortcuts |
 
 Large images open in the background and are shown from a set of

@@ -9,7 +9,7 @@ use super::titlebar::render_details;
 use super::widgets::{self, brand_mark, ghost_button, icon_button, label, primary_button, tip};
 use crate::crop::Aspect;
 use crate::theme::{self, MONO_FONT};
-use crate::viewer::keys::{SAVE_KEYS, UNDO_KEYS};
+use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, SAVE_KEYS, UNDO_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
 use crate::viewer::zoom::format_zoom;
 use crate::viewer::{CropState, Viewer};
 
@@ -186,23 +186,23 @@ impl Viewer {
             .child(div().flex_1())
             .child(
                 icon_button("zoom-out", "zoom-out", false, ready)
-                    .tooltip(tip("Zoom out", Some("-")))
+                    .tooltip(tip("Zoom out", Some(ZOOM_OUT_KEYS)))
                     .on_click(cx.listener(|this, _, window, cx| this.step_zoom(-1, window, cx))),
             )
             .child(self.render_zoom_level(now.map(|l| l.zoom), ready, cx))
             .child(
                 icon_button("zoom-in", "zoom-in", false, ready)
-                    .tooltip(tip("Zoom in", Some("+")))
+                    .tooltip(tip("Zoom in", Some(ZOOM_IN_KEYS)))
                     .on_click(cx.listener(|this, _, window, cx| this.step_zoom(1, window, cx))),
             )
             .child(
                 icon_button("actual-size", "actual-size", actual, ready)
-                    .tooltip(tip("Actual size", Some("1")))
+                    .tooltip(tip("Actual size", Some(ACTUAL_KEYS)))
                     .on_click(cx.listener(|this, _, window, cx| this.zoom_to(Some(1.), None, window, cx))),
             )
             .child(
                 icon_button("fit", "fit", ready && fit_mode, ready)
-                    .tooltip(tip("Fit to window", Some("0")))
+                    .tooltip(tip("Fit to window", Some(FIT_KEYS)))
                     .on_click(cx.listener(|this, _, window, cx| this.zoom_to(None, None, window, cx))),
             )
             .child(div().w(px(6.)))
