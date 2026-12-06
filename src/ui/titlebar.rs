@@ -4,9 +4,10 @@
 
 use gpui::{prelude::*, *};
 
+use super::info;
 use super::widgets::{brand_mark, icon_button, tip};
 use crate::family;
-use crate::theme::{self, MONO_FONT};
+use crate::theme;
 use crate::viewer::Viewer;
 use crate::viewer::keys::{OPEN_KEYS, Quit, SETTINGS_KEYS};
 
@@ -82,8 +83,7 @@ impl Viewer {
                     .min_w_0()
                     .flex_1()
                     .child(brand_mark())
-                    .child(self.render_name())
-                    .when_some(self.details(), |d, details| d.child(render_details(details))),
+                    .child(self.render_name(cx)),
             )
             .child(
                 div()
@@ -130,16 +130,38 @@ impl Viewer {
             })
     }
 
-    pub(crate) fn render_name(&self) -> impl IntoElement {
+    /// The name in the title bar. With a file open it is a button that opens
+    /// the file's info: full path, details, Copy path, Show in folder.
+    pub(crate) fn render_name(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.doc.as_ref().map(|d| d.path.clone());
+        let open = self.info_open && path.is_some();
+        let name = if self.title.is_empty() { SharedString::from("No file open") } else { self.title.clone() };
         div()
+            .relative()
             .min_w_0()
-            .truncate()
-            .text_color(if self.title.is_empty() { theme::text_faint() } else { theme::text() })
-            .child(if self.title.is_empty() { SharedString::from("No file open") } else { self.title.clone() })
+            .flex_shrink()
+            .child(info::name_button(name, path.is_some(), open).when(path.is_some(), |d| {
+                d.tooltip(tip("File info", None)).on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.info_open = !this.info_open;
+                    cx.notify();
+                }))
+            }))
+            .when_some(path.filter(|_| open), |d, path| {
+                let full = path.to_string_lossy().into_owned();
+                d.child(info::popover(
+                    info::panel(&full, self.details())
+                        .child(info::row("info-copy", "Copy path").on_click(cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+                            this.info_open = false;
+                            cx.notify();
+                        })))
+                        .child(info::row("info-show", info::SHOW_IN_FOLDER).on_click(cx.listener(move |this, _, _, cx| {
+                            cx.reveal_path(&path);
+                            this.info_open = false;
+                            cx.notify();
+                        }))),
+                ))
+            })
     }
-}
-
-/// Size, format and file size, in mono after the name.
-pub(crate) fn render_details(details: String) -> impl IntoElement {
-    div().flex_none().font_family(MONO_FONT).text_size(px(11.5)).text_color(theme::text_faint()).child(details)
 }

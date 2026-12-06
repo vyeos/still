@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use gpui::{prelude::*, *};
 
-use super::titlebar::render_details;
 use super::widgets::{self, bar_button, brand_mark, ghost_button, icon_button, label, primary_button, tip};
 use crate::crop::Aspect;
 use crate::theme::{self, MONO_FONT};
@@ -36,8 +35,7 @@ impl Viewer {
                     .border_b_1()
                     .border_color(theme::border())
                     .child(brand_mark())
-                    .child(self.render_name())
-                    .when_some(self.details(), |d, details| d.child(render_details(details)))
+                    .child(self.render_name(cx))
                     .with_animation(("top-chrome", self.chrome_gen), animation(), move |el, t| {
                         el.opacity(if visible { t } else { 1. - t })
                     }),

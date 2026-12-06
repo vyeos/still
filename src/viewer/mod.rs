@@ -139,6 +139,8 @@ pub struct Viewer {
     pub(crate) crop_hover: Option<Handle>,
 
     pub(crate) help: bool,
+    /// The file-info panel under the name in the title bar.
+    pub(crate) info_open: bool,
     /// Theme and updates (shared with Reel and Leaf, see [`crate::family`]).
     pub(crate) settings: Entity<Settings>,
     pub(crate) settings_open: bool,
@@ -193,6 +195,7 @@ impl Viewer {
             crop: None,
             crop_hover: None,
             help: false,
+            info_open: false,
             settings,
             settings_open: false,
             _settings_events: settings_events,

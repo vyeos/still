@@ -98,25 +98,30 @@ impl Viewer {
     }
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
+        // The text and the mark share one centered column, so they sit together
+        // near the middle however wide the window is.
+        div().absolute().inset_0().flex().items_center().justify_center().child(
+            div()
+                .relative()
+                .w_full()
+                .max_w(px(880.))
+                .mx(px(40.))
+                .flex()
+                .items_center()
             .child(
-                // The oversized Still mark as quiet texture, pushed off to the right.
+                // The oversized Still mark as quiet texture, at the column's right.
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(relative(0.08))
+                    .right_0()
                     .flex()
                     .items_center()
                     .child(svg().path("icons/still.svg").size(px(240.)).text_color(theme::hover())),
             )
             .child(
                 div()
-                    .pl(relative(0.09))
+                    .relative()
                     .flex()
                     .flex_col()
                     .gap(px(10.))
@@ -157,7 +162,8 @@ impl Viewer {
                             .text_color(theme::text_faint())
                             .child(FORMATS),
                     ),
-            )
+            ),
+        )
     }
 
     fn render_loading(&self) -> impl IntoElement {

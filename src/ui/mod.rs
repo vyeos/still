@@ -16,6 +16,7 @@
 mod bars;
 mod dialog;
 mod help;
+mod info;
 mod stage;
 mod titlebar;
 pub mod widgets;
@@ -146,6 +147,13 @@ impl Render for Viewer {
             .when(!fullscreen, |d| d.child(self.render_titlebar(window, cx)))
             .child(self.render_stage(window, cx))
             .when(!fullscreen, |d| d.child(self.render_bottom_bar(window, cx)))
+            .when(self.info_open, |d| {
+                d.child(info::dismiss_layer().on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.info_open = false;
+                    cx.notify();
+                })))
+            })
             .when_some(leaving, |d, name| d.child(self.render_leave_dialog(name, cx)))
     }
 }

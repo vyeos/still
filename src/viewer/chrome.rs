@@ -13,7 +13,9 @@ const OSD_FOR: Duration = Duration::from_millis(1200);
 impl Viewer {
     /// Closes the topmost thing: help or settings, then crop mode, then full screen.
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.help {
+        if self.info_open {
+            self.info_open = false;
+        } else if self.help {
             self.help = false;
         } else if self.settings_open {
             self.settings_open = false;
