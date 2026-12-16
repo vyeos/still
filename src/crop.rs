@@ -1,6 +1,8 @@
 //! Crop rectangle geometry. Rectangles are in image pixels unless a function
 //! says otherwise; `bounds` is the image size.
 
+use crate::document::Turn;
+
 /// Smallest crop side, in image pixels.
 const MIN_SIDE: f32 = 1.0;
 
@@ -42,14 +44,14 @@ impl Rect {
         (x, y, right - x, bottom - y)
     }
 
-    /// The same region after the image (of size `bounds`) turns 90° clockwise.
-    pub fn rotated_cw(&self, bounds: (f32, f32)) -> Self {
-        Self::new(bounds.1 - self.bottom(), self.x, self.h, self.w)
-    }
-
-    /// The same region after the image (of size `bounds`) turns 90° counter-clockwise.
-    pub fn rotated_ccw(&self, bounds: (f32, f32)) -> Self {
-        Self::new(self.y, bounds.0 - self.right(), self.h, self.w)
+    /// The same region after the image (of size `bounds`) is turned or flipped.
+    pub fn turned(&self, turn: Turn, bounds: (f32, f32)) -> Self {
+        match turn {
+            Turn::Right => Self::new(bounds.1 - self.bottom(), self.x, self.h, self.w),
+            Turn::Left => Self::new(self.y, bounds.0 - self.right(), self.h, self.w),
+            Turn::FlipH => Self::new(bounds.0 - self.right(), self.y, self.w, self.h),
+            Turn::FlipV => Self::new(self.x, bounds.1 - self.bottom(), self.w, self.h),
+        }
     }
 
     /// Keeps the rectangle inside `bounds`, moving it before shrinking it.
@@ -334,9 +336,17 @@ mod tests {
     #[test]
     fn rotation_round_trips() {
         let r = Rect::new(10., 20., 30., 40.);
-        let cw = r.rotated_cw(B);
-        assert!(close(cw, Rect::new(240., 10., 40., 30.)));
-        assert!(close(cw.rotated_ccw((B.1, B.0)), r));
+        let right = r.turned(Turn::Right, B);
+        assert!(close(right, Rect::new(240., 10., 40., 30.)));
+        assert!(close(right.turned(Turn::Left, (B.1, B.0)), r));
+    }
+
+    #[test]
+    fn flips_mirror_the_rectangle() {
+        let r = Rect::new(10., 20., 30., 40.);
+        assert!(close(r.turned(Turn::FlipH, B), Rect::new(360., 20., 30., 40.)));
+        assert!(close(r.turned(Turn::FlipV, B), Rect::new(10., 240., 30., 40.)));
+        assert!(close(r.turned(Turn::FlipH, B).turned(Turn::FlipH, B), r));
     }
 
     #[test]

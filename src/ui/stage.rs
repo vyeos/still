@@ -17,7 +17,7 @@ impl Viewer {
     pub(crate) fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stage_cell = self.stage.clone();
         let picture = self.doc.as_ref().map(|d| d.picture.clone());
-        let (zoom, pan) = (self.zoom, self.pan);
+        let view = self.view();
         let pannable = self.layout_now(window).is_some_and(|l| l.pannable);
         let crop = self.crop;
         let inset = self.inset();
@@ -73,7 +73,7 @@ impl Viewer {
                     move |bounds, _, window, _| {
                         let Some(picture) = picture else { return };
                         let scale = window.scale_factor();
-                        let at = layout(bounds, picture.size(), zoom, pan, scale, inset);
+                        let at = layout(bounds, picture.size(), view, scale, inset);
                         let level = picture.level_for(f32::from(at.rect.size.width) * scale).clone();
                         let _ = window.paint_image(at.rect, Corners::default(), level, 0, false);
                         if let Some(crop) = crop {

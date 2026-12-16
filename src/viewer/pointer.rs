@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use gpui::*;
 
 use super::crop_mode::{HANDLE_REACH, crop_to_screen, screen_to_image, to_f32};
-use super::zoom::WHEEL_ZOOM;
 use super::{Drag, Viewer};
 use crate::crop::{self, Handle};
 
 impl Viewer {
     pub(crate) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_glide();
         let Some(now) = self.layout_now(window) else { return };
         if let Some(crop) = self.crop {
             let bounds = self.image_bounds();
@@ -40,6 +40,7 @@ impl Viewer {
 
     /// The middle button pans in every mode.
     pub(crate) fn middle_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_glide();
         if let Some(now) = self.layout_now(window).filter(|l| l.pannable) {
             self.drag = Some(Drag::Pan { from: event.position, start: now.pan });
             cx.notify();
@@ -49,6 +50,7 @@ impl Viewer {
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag {
             Some(Drag::Pan { from, start }) => {
+                self.finish_glide();
                 let delta = event.position - from;
                 self.pan = (start.0 + f32::from(delta.x), start.1 + f32::from(delta.y));
                 if let Some(now) = self.layout_now(window) {
@@ -108,6 +110,7 @@ impl Viewer {
                 ScrollDelta::Lines(p) => (p.x * LINE_PX, p.y * LINE_PX),
                 ScrollDelta::Pixels(p) => (f32::from(p.x), f32::from(p.y)),
             };
+            self.finish_glide();
             let Some(now) = self.layout_now(window).filter(|l| l.pannable) else { return };
             self.pan = (now.pan.0 + dx, now.pan.1 + dy);
             if let Some(after) = self.layout_now(window) {
@@ -116,15 +119,15 @@ impl Viewer {
             cx.notify();
             return;
         }
-        let notches = match event.delta {
-            ScrollDelta::Lines(p) => p.y,
-            ScrollDelta::Pixels(p) => f32::from(p.y) / 60.,
+        // A pinch comes in many small parts, a wheel notch as three whole lines at once.
+        let (amount, per_line) = match event.delta {
+            ScrollDelta::Lines(p) if p.y.fract().abs() > 0.001 => (p.y, PINCH_ZOOM),
+            ScrollDelta::Lines(p) => (p.y, WHEEL_ZOOM),
+            ScrollDelta::Pixels(p) => (f32::from(p.y) / 60., PINCH_ZOOM),
         };
-        if notches.abs() < 0.01 {
-            return;
+        if amount.abs() >= 0.01 {
+            self.zoom_by(per_line.powf(amount), event.position, window, cx);
         }
-        let Some(now) = self.layout_now(window) else { return };
-        self.zoom_to(Some(now.zoom * WHEEL_ZOOM.powf(notches)), Some(event.position), window, cx);
     }
 
     /// Whether a wheel event came from a touchpad rather than a mouse wheel.
@@ -147,6 +150,11 @@ impl Viewer {
     }
 }
 
+/// Zoom per line of a mouse wheel. Systems send three lines a notch unless set
+/// otherwise, so a notch is about a quarter in or out.
+const WHEEL_ZOOM: f32 = 1.08;
+/// Zoom per line of a touchpad pinch.
+const PINCH_ZOOM: f32 = 1.2;
 /// Logical pixels a touchpad swipe moves the image per scrolled line.
 const LINE_PX: f32 = 30.;
 /// A gap this long between wheel events ends a touchpad swipe.

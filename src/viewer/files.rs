@@ -177,6 +177,7 @@ impl Viewer {
         }
         self.doc = doc;
         self.crop = None;
+        self.glide = None;
         self.zoom = None;
         self.pan = (0., 0.);
     }

@@ -28,39 +28,74 @@ const MIN_LEVEL: u32 = 96;
 /// come out larger than at the usual 90 or so.
 const JPEG_QUALITY: u8 = 100;
 
+/// A quarter turn or a mirroring: every pixel is kept, only moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// 90° clockwise.
+    Right,
+    /// 90° counter-clockwise.
+    Left,
+    /// Left and right swapped.
+    FlipH,
+    /// Top and bottom swapped.
+    FlipV,
+}
+
+impl Turn {
+    /// The turn that puts everything back.
+    pub fn inverse(self) -> Turn {
+        match self {
+            Turn::Right => Turn::Left,
+            Turn::Left => Turn::Right,
+            flip => flip,
+        }
+    }
+
+    /// Whether width and height trade places.
+    pub fn swaps_sides(self) -> bool {
+        matches!(self, Turn::Right | Turn::Left)
+    }
+}
+
 /// A lossless change to the image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
-    RotateCw,
-    RotateCcw,
+    Turn(Turn),
     Crop { x: u32, y: u32, w: u32, h: u32 },
 }
 
 impl Edit {
     pub fn apply(self, image: &DynamicImage) -> DynamicImage {
         match self {
-            Edit::RotateCw => rotate_image(image, true),
-            Edit::RotateCcw => rotate_image(image, false),
+            Edit::Turn(turn) => turn_image(image, turn),
             Edit::Crop { x, y, w, h } => image.crop_imm(x, y, w, h),
-        }
-    }
-
-    /// The edit that undoes this one without the image before it, if there is one.
-    pub fn inverse(self) -> Option<Edit> {
-        match self {
-            Edit::RotateCw => Some(Edit::RotateCcw),
-            Edit::RotateCcw => Some(Edit::RotateCw),
-            Edit::Crop { .. } => None,
         }
     }
 }
 
-/// Turns pixels of `channels` samples each a quarter turn, from a `w`×`h`
-/// buffer to an `h`×`w` one, split across cores by output rows.
-fn rotate_samples<T: Copy + Send + Sync>(src: &[T], w: usize, h: usize, channels: usize, clockwise: bool) -> Vec<T> {
+/// Turns or flips a `w`×`h` buffer of pixels of `channels` samples each,
+/// split across cores by output rows. A quarter turn gives an `h`×`w` buffer.
+fn turn_samples<T: Copy + Send + Sync>(src: &[T], w: usize, h: usize, channels: usize, turn: Turn) -> Vec<T> {
     let Some(&fill) = src.first() else { return Vec::new() };
-    let (out_w, row) = (h, h * channels);
     let mut out = vec![fill; src.len()];
+    let stride = w * channels;
+    let clockwise = match turn {
+        Turn::Right => true,
+        Turn::Left => false,
+        Turn::FlipH => {
+            out.par_chunks_mut(stride).zip(src.par_chunks(stride)).for_each(|(dst, src)| {
+                for (d, s) in dst.chunks_exact_mut(channels).zip(src.chunks_exact(channels).rev()) {
+                    d.copy_from_slice(s);
+                }
+            });
+            return out;
+        }
+        Turn::FlipV => {
+            out.par_chunks_mut(stride).zip(src.par_chunks(stride).rev()).for_each(|(dst, src)| dst.copy_from_slice(src));
+            return out;
+        }
+    };
+    let (out_w, row) = (h, h * channels);
     out.par_chunks_mut(row).enumerate().for_each(|(y, dst)| {
         for x in 0..out_w {
             // Clockwise, the left column becomes the top row; counter-clockwise, the right one.
@@ -72,33 +107,38 @@ fn rotate_samples<T: Copy + Send + Sync>(src: &[T], w: usize, h: usize, channels
     out
 }
 
-fn rotate_buffer<P>(buffer: &ImageBuffer<P, Vec<P::Subpixel>>, clockwise: bool) -> ImageBuffer<P, Vec<P::Subpixel>>
+fn turn_buffer<P>(buffer: &ImageBuffer<P, Vec<P::Subpixel>>, turn: Turn) -> ImageBuffer<P, Vec<P::Subpixel>>
 where
     P: Pixel + Send + Sync,
     P::Subpixel: Send + Sync,
 {
     let (w, h) = buffer.dimensions();
     let channels = P::CHANNEL_COUNT as usize;
-    let raw = rotate_samples(buffer.as_raw(), w as usize, h as usize, channels, clockwise);
-    ImageBuffer::from_raw(h, w, raw).expect("a turn keeps the number of samples")
+    let raw = turn_samples(buffer.as_raw(), w as usize, h as usize, channels, turn);
+    let (w, h) = if turn.swaps_sides() { (h, w) } else { (w, h) };
+    ImageBuffer::from_raw(w, h, raw).expect("a turn keeps the number of samples")
 }
 
-/// A quarter turn of the whole image, in parallel for every pixel layout `image` has.
-pub fn rotate_image(image: &DynamicImage, clockwise: bool) -> DynamicImage {
+/// The whole image turned or flipped, in parallel for every pixel layout `image` has.
+pub fn turn_image(image: &DynamicImage, turn: Turn) -> DynamicImage {
     use DynamicImage::*;
     match image {
-        ImageLuma8(b) => ImageLuma8(rotate_buffer(b, clockwise)),
-        ImageLumaA8(b) => ImageLumaA8(rotate_buffer(b, clockwise)),
-        ImageRgb8(b) => ImageRgb8(rotate_buffer(b, clockwise)),
-        ImageRgba8(b) => ImageRgba8(rotate_buffer(b, clockwise)),
-        ImageLuma16(b) => ImageLuma16(rotate_buffer(b, clockwise)),
-        ImageLumaA16(b) => ImageLumaA16(rotate_buffer(b, clockwise)),
-        ImageRgb16(b) => ImageRgb16(rotate_buffer(b, clockwise)),
-        ImageRgba16(b) => ImageRgba16(rotate_buffer(b, clockwise)),
-        ImageRgb32F(b) => ImageRgb32F(rotate_buffer(b, clockwise)),
-        ImageRgba32F(b) => ImageRgba32F(rotate_buffer(b, clockwise)),
-        other if clockwise => other.rotate90(),
-        other => other.rotate270(),
+        ImageLuma8(b) => ImageLuma8(turn_buffer(b, turn)),
+        ImageLumaA8(b) => ImageLumaA8(turn_buffer(b, turn)),
+        ImageRgb8(b) => ImageRgb8(turn_buffer(b, turn)),
+        ImageRgba8(b) => ImageRgba8(turn_buffer(b, turn)),
+        ImageLuma16(b) => ImageLuma16(turn_buffer(b, turn)),
+        ImageLumaA16(b) => ImageLumaA16(turn_buffer(b, turn)),
+        ImageRgb16(b) => ImageRgb16(turn_buffer(b, turn)),
+        ImageRgba16(b) => ImageRgba16(turn_buffer(b, turn)),
+        ImageRgb32F(b) => ImageRgb32F(turn_buffer(b, turn)),
+        ImageRgba32F(b) => ImageRgba32F(turn_buffer(b, turn)),
+        other => match turn {
+            Turn::Right => other.rotate90(),
+            Turn::Left => other.rotate270(),
+            Turn::FlipH => other.fliph(),
+            Turn::FlipV => other.flipv(),
+        },
     }
 }
 
@@ -178,12 +218,12 @@ impl Picture {
         Arc::ptr_eq(self.levels.last().expect("a level"), other.levels.last().expect("a level"))
     }
 
-    /// The picture a quarter turn round. The display textures are turned as
-    /// they are (an exact operation) instead of being built again from the
-    /// turned image, and a kept image turns at the same time.
-    pub fn rotated(&self, clockwise: bool) -> Picture {
+    /// The picture turned or flipped. The display textures are turned as they
+    /// are (an exact operation) instead of being built again from the turned
+    /// image, and a kept image turns at the same time.
+    pub fn turned(&self, turn: Turn) -> Picture {
         let (source, levels) = rayon::join(
-            || self.source.as_ref().map(|image| Arc::new(rotate_image(image, clockwise))),
+            || self.source.as_ref().map(|image| Arc::new(turn_image(image, turn))),
             || {
                 self.levels
                     .par_iter()
@@ -191,13 +231,15 @@ impl Picture {
                         let size = level.size(0);
                         let (w, h) = (size.width.0 as usize, size.height.0 as usize);
                         let bytes = level.as_bytes(0).expect("a texture has one frame");
-                        let raw = rotate_samples(bytes, w, h, 4, clockwise);
-                        to_texture(RgbaImage::from_raw(h as u32, w as u32, raw).expect("a turn keeps the size"))
+                        let raw = turn_samples(bytes, w, h, 4, turn);
+                        let (w, h) = if turn.swaps_sides() { (h, w) } else { (w, h) };
+                        to_texture(RgbaImage::from_raw(w as u32, h as u32, raw).expect("a turn keeps the size"))
                     })
                     .collect()
             },
         );
-        Picture { source, levels, color: self.color, size: (self.size.1, self.size.0), partial: self.partial }
+        let size = if turn.swaps_sides() { (self.size.1, self.size.0) } else { self.size };
+        Picture { source, levels, color: self.color, size, partial: self.partial }
     }
 
     /// The smallest texture still at least `device_width` pixels wide.
@@ -553,10 +595,11 @@ mod tests {
     #[test]
     fn edits_change_size() {
         let image = DynamicImage::ImageRgba8(RgbaImage::new(40, 30));
-        assert_eq!(Edit::RotateCw.apply(&image).width(), 30);
+        assert_eq!(Edit::Turn(Turn::Right).apply(&image).width(), 30);
+        assert_eq!(Edit::Turn(Turn::FlipV).apply(&image).width(), 40);
         let cropped = Edit::Crop { x: 5, y: 5, w: 10, h: 20 }.apply(&image);
         assert_eq!((cropped.width(), cropped.height()), (10, 20));
-        let replayed = replay(&image, &[Edit::RotateCw, Edit::Crop { x: 0, y: 0, w: 30, h: 10 }]);
+        let replayed = replay(&image, &[Edit::Turn(Turn::Right), Edit::Crop { x: 0, y: 0, w: 30, h: 10 }]);
         assert_eq!((replayed.width(), replayed.height()), (30, 10));
     }
 
@@ -606,27 +649,32 @@ mod tests {
     #[test]
     fn turns_match_image_crate() {
         let rgb = DynamicImage::ImageRgb8(image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, 7])));
-        assert_eq!(rotate_image(&rgb, true), rgb.rotate90());
-        assert_eq!(rotate_image(&rgb, false), rgb.rotate270());
+        assert_eq!(turn_image(&rgb, Turn::Right), rgb.rotate90());
+        assert_eq!(turn_image(&rgb, Turn::Left), rgb.rotate270());
+        assert_eq!(turn_image(&rgb, Turn::FlipH), rgb.fliph());
+        assert_eq!(turn_image(&rgb, Turn::FlipV), rgb.flipv());
         let deep = DynamicImage::ImageLumaA16(image::ImageBuffer::from_fn(4, 7, |x, y| image::LumaA([x as u16 * 999, y as u16])));
-        assert_eq!(rotate_image(&deep, true), deep.rotate90());
-        assert_eq!(rotate_image(&rotate_image(&deep, false), true), deep);
+        assert_eq!(turn_image(&deep, Turn::Right), deep.rotate90());
+        assert_eq!(turn_image(&deep, Turn::FlipH), deep.fliph());
+        for turn in [Turn::Right, Turn::Left, Turn::FlipH, Turn::FlipV] {
+            assert_eq!(turn_image(&turn_image(&deep, turn), turn.inverse()), deep);
+        }
     }
 
     #[test]
     fn turned_picture_matches_a_rebuilt_one() {
         let image = DynamicImage::ImageRgba8(RgbaImage::from_fn(400, 200, |x, y| Rgba([x as u8, y as u8, (x ^ y) as u8, 255])));
-        let turned = Picture::new(image.clone()).rotated(true);
-        let rebuilt = Picture::new(image.rotate90());
-        assert_eq!(*turned.image(), *rebuilt.image());
-        assert_eq!(turned.size(), rebuilt.size());
-        assert_eq!(turned.levels.len(), rebuilt.levels.len());
-        for (a, b) in turned.levels.iter().zip(&rebuilt.levels) {
-            assert_eq!(a.size(0), b.size(0));
-            assert_eq!(a.as_bytes(0), b.as_bytes(0));
+        let picture = Picture::new(image.clone());
+        for (turn, expected) in [(Turn::Right, image.rotate90()), (Turn::FlipH, image.fliph()), (Turn::FlipV, image.flipv())] {
+            let (turned, rebuilt) = (picture.turned(turn), Picture::new(expected));
+            assert_eq!(*turned.image(), *rebuilt.image());
+            assert_eq!(turned.size(), rebuilt.size());
+            assert_eq!(turned.levels.len(), rebuilt.levels.len());
+            for (a, b) in turned.levels.iter().zip(&rebuilt.levels) {
+                assert_eq!(a.size(0), b.size(0));
+                assert_eq!(a.as_bytes(0), b.as_bytes(0));
+            }
         }
-        assert_eq!(Edit::RotateCw.inverse(), Some(Edit::RotateCcw));
-        assert_eq!(Edit::Crop { x: 0, y: 0, w: 1, h: 1 }.inverse(), None);
     }
 
     #[test]
@@ -642,7 +690,7 @@ mod tests {
             let picture = Picture::new(image.clone());
             assert!(picture.source.is_none(), "{:?} should live in its texture", image.color());
             assert_eq!(*picture.image(), image);
-            assert_eq!(*picture.rotated(false).image(), image.rotate270());
+            assert_eq!(*picture.turned(Turn::Left).image(), image.rotate270());
         }
         // Layouts a texture can't hold, and images past the cap, keep their pixels.
         let deep = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(3, 2, image::Rgb([0x1234u16, 0, 9])));
@@ -682,7 +730,7 @@ mod tests {
         let path = dir.join("photo.png");
         let first = DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 2, Rgba([255, 0, 0, 255])));
         save(&first, &path).unwrap();
-        let turned = Edit::RotateCw.apply(&first);
+        let turned = Edit::Turn(Turn::Right).apply(&first);
         let bytes = save(&turned, &path).unwrap();
         assert_eq!(bytes, std::fs::metadata(&path).unwrap().len());
         let back = image::open(&path).unwrap();

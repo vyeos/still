@@ -144,11 +144,12 @@ only.
   file-info panel (full path; dimensions, format, file size, "Edited"; Copy
   path, Show in folder).
 - **Bottom bar:** browse and edit controls on the left (previous, next, the
-  position in the folder, rotate, crop, undo, then the text buttons Save and
+  position in the folder, rotate, flip, crop, undo, redo, then the text buttons Save and
   Save as…), view controls on the right (zoom out, zoom level, zoom in, actual
   size, fit, full screen). Save fills with the accent while there are unsaved
   edits and is dimmed otherwise; bar text buttons are 28 px tall with 10 px
-  padding. Click the zoom level to type a percentage; Enter applies it, Esc
+  padding. In a window too narrow for both groups, the right one moves to a
+  second row, in crop mode too, so nothing is cut off. Click the zoom level to type a percentage; Enter applies it, Esc
   backs out.
 - **Crop mode** swaps the bottom bar for the crop controls: label, aspect
   chips, orientation swap, the crop size in pixels, Cancel and Apply. The
@@ -171,7 +172,9 @@ only.
 ## Motion
 
 - Short and functional: 140 ms ease-out for on-screen messages.
-- Hover changes are instant (color only). No scaling, sliding or bouncing.
+- Zooming glides to where it ends, fast at first and easing out, and looks
+  done after about 150 ms. Zooming again on the way carries on from what is on screen.
+- Hover changes are instant (color only). Controls never move: no scaling, sliding or bouncing.
 - One indeterminate loading line along the top edge while a file opens or an
   edit runs.
 

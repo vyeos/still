@@ -23,13 +23,13 @@ pub mod widgets;
 
 use gpui::{prelude::*, *};
 
-use crate::document;
+use crate::document::{self, Turn};
 use crate::theme::{self, UI_FONT};
 use crate::viewer::zoom::EntryKey;
 use crate::viewer::{LeaveAnswer, Viewer};
 use crate::viewer::keys::{
-    ApplyCrop, CycleAspect, Escape, Next, Open, Prev, Quit, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop,
-    ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ApplyCrop, CycleAspect, Escape, FlipH, FlipV, Next, Open, Prev, Quit, Redo, RotateCcw, RotateCw, Save, SaveAs,
+    SwapAspect, ToggleCrop, ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
 impl Render for Viewer {
@@ -100,9 +100,12 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.step_zoom(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, window, cx| this.zoom_to(None, None, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomActual, window, cx| this.zoom_to(Some(1.), None, window, cx)))
-            .on_action(cx.listener(|this, _: &RotateCw, _, cx| this.rotate(true, cx)))
-            .on_action(cx.listener(|this, _: &RotateCcw, _, cx| this.rotate(false, cx)))
+            .on_action(cx.listener(|this, _: &RotateCw, _, cx| this.turn(Turn::Right, cx)))
+            .on_action(cx.listener(|this, _: &RotateCcw, _, cx| this.turn(Turn::Left, cx)))
+            .on_action(cx.listener(|this, _: &FlipH, _, cx| this.turn(Turn::FlipH, cx)))
+            .on_action(cx.listener(|this, _: &FlipV, _, cx| this.turn(Turn::FlipV, cx)))
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
             .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
             .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
@@ -159,9 +162,12 @@ impl Render for Viewer {
 }
 
 impl Viewer {
-    /// Per-frame bookkeeping before drawing: freeing replaced textures, noticing
+    /// Per-frame bookkeeping before drawing: moving a zoom on, freeing replaced textures, noticing
     /// full screen, and keeping the window title in step.
     fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.advance_glide(window) {
+            window.request_animation_frame();
+        }
         // Textures that were replaced are no longer in the scene being built: free their GPU memory.
         for image in self.retired.drain(..) {
             cx.drop_image(image, Some(window));

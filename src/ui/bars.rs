@@ -7,8 +7,9 @@ use gpui::{prelude::*, *};
 
 use super::widgets::{self, bar_button, brand_mark, ghost_button, icon_button, label, primary_button, tip};
 use crate::crop::Aspect;
+use crate::document::Turn;
 use crate::theme::{self, MONO_FONT};
-use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, SAVE_AS_KEYS, SAVE_KEYS, UNDO_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
+use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, REDO_KEYS, SAVE_AS_KEYS, SAVE_KEYS, UNDO_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
 use crate::viewer::zoom::format_zoom;
 use crate::viewer::{CropState, Viewer};
 
@@ -65,16 +66,7 @@ impl Viewer {
         let (_, _, w, h) = crop.rect.pixels(size);
         let flippable = !matches!(crop.aspect, Aspect::Free | Aspect::Square);
 
-        div()
-            .flex_none()
-            .h(px(44.))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .bg(if self.fullscreen { theme::scrim() } else { theme::chrome() })
-            .border_t_1()
-            .border_color(theme::border())
+        let crop_controls = bar_group()
             .child(label("Crop").text_color(theme::accent()).mr(px(10.)))
             .children(Aspect::ALL.iter().map(|&aspect| {
                 widgets::chip(
@@ -99,42 +91,31 @@ impl Viewer {
                     .text_size(px(12.))
                     .text_color(theme::text())
                     .child(format!("{w} × {h}")),
-            )
-            .child(div().flex_1())
+            );
+        let buttons = bar_group()
+            .gap(px(8.))
             .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        ghost_button("crop-cancel", "Cancel", Some("Esc"))
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_crop(cx))),
-                    )
-                    .child(
-                        primary_button("crop-apply", "check", "Apply", Some("Enter"))
-                            .on_click(cx.listener(|this, _, _, cx| this.apply_crop(cx))),
-                    ),
+                ghost_button("crop-cancel", "Cancel", Some("Esc"))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_crop(cx))),
             )
+            .child(
+                primary_button("crop-apply", "check", "Apply", Some("Enter"))
+                    .on_click(cx.listener(|this, _, _, cx| this.apply_crop(cx))),
+            );
+        self.bar(crop_controls, buttons).px(px(12.))
     }
 
     fn render_view_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.doc.is_some();
         let now = self.layout_now(window);
-        let fit_mode = self.zoom.is_none();
-        let actual = ready && now.is_some_and(|l| (l.zoom - 1.).abs() < 0.001);
+        let fit_mode = self.fitted();
+        let actual = ready && now.is_some_and(|l| (self.zoom_goal(&l) - 1.).abs() < 0.001);
         let index = self.file_index().filter(|_| self.files.len() > 1);
         let browsable = index.is_some();
         let edited = self.doc.as_ref().is_some_and(|d| d.edited());
+        let redoable = self.doc.as_ref().is_some_and(|d| !d.undone.is_empty());
 
-        div()
-            .flex_none()
-            .h(px(44.))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .bg(if self.fullscreen { theme::scrim() } else { theme::chrome() })
-            .border_t_1()
-            .border_color(theme::border())
+        let edit_controls = bar_group()
             .child(
                 icon_button("prev", "prev", false, browsable)
                     .tooltip(tip("Previous image", Some("Left")))
@@ -159,12 +140,22 @@ impl Viewer {
             .child(
                 icon_button("rotate-ccw", "rotate-ccw", false, ready)
                     .tooltip(tip("Rotate left", Some("Shift R")))
-                    .on_click(cx.listener(|this, _, _, cx| this.rotate(false, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.turn(Turn::Left, cx))),
             )
             .child(
                 icon_button("rotate-cw", "rotate", false, ready)
                     .tooltip(tip("Rotate right", Some("R")))
-                    .on_click(cx.listener(|this, _, _, cx| this.rotate(true, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.turn(Turn::Right, cx))),
+            )
+            .child(
+                icon_button("flip-h", "flip-h", false, ready)
+                    .tooltip(tip("Flip horizontally", Some("H")))
+                    .on_click(cx.listener(|this, _, _, cx| this.turn(Turn::FlipH, cx))),
+            )
+            .child(
+                icon_button("flip-v", "flip-v", false, ready)
+                    .tooltip(tip("Flip vertically", Some("V")))
+                    .on_click(cx.listener(|this, _, _, cx| this.turn(Turn::FlipV, cx))),
             )
             .child(
                 icon_button("crop", "crop", false, ready)
@@ -175,6 +166,11 @@ impl Viewer {
                 icon_button("undo", "undo", false, edited)
                     .tooltip(tip("Undo", Some(UNDO_KEYS)))
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            )
+            .child(
+                icon_button("redo", "redo", false, redoable)
+                    .tooltip(tip("Redo", Some(REDO_KEYS)))
+                    .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
             )
             .child(div().ml(px(6.)).mr(px(6.)).w(px(1.)).h(px(16.)).bg(theme::border()))
             .child(
@@ -192,8 +188,8 @@ impl Viewer {
                         d.tooltip(tip("Save as a new file", Some(SAVE_AS_KEYS)))
                             .on_click(cx.listener(|this, _, window, cx| this.save_as(window, cx)))
                     }),
-            )
-            .child(div().flex_1())
+            );
+        let view_controls = bar_group()
             .child(
                 icon_button("zoom-out", "zoom-out", false, ready)
                     .tooltip(tip("Zoom out", Some(ZOOM_OUT_KEYS)))
@@ -220,7 +216,22 @@ impl Viewer {
                 icon_button("fullscreen", if self.fullscreen { "fullscreen-exit" } else { "fullscreen" }, false, true)
                     .tooltip(tip(if self.fullscreen { "Exit full screen" } else { "Full screen" }, Some("F")))
                     .on_click(cx.listener(|_, _, window, _| window.toggle_fullscreen())),
-            )
+            );
+        self.bar(edit_controls, view_controls).px(px(8.))
+    }
+
+    /// The bar itself: `left` and `right` at either end of one row or, in a
+    /// window too narrow for both, `right` on a second row below.
+    fn bar(&self, left: Div, right: Div) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .bg(if self.fullscreen { theme::scrim() } else { theme::chrome() })
+            .border_t_1()
+            .border_color(theme::border())
+            .child(left)
+            .child(right.ml_auto())
     }
 
     /// The zoom level; click it to type one. Typing shows the text selected at
@@ -271,4 +282,9 @@ impl Viewer {
                 .into_any_element(),
         }
     }
+}
+
+/// Controls that stay together on one row of the bar.
+fn bar_group() -> Div {
+    div().flex_none().h(px(43.)).flex().items_center().gap(px(2.))
 }

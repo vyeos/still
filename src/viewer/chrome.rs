@@ -65,6 +65,7 @@ impl Viewer {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     /// Full screen only: shows the bars and restarts the hide countdown.

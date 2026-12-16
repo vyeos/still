@@ -31,9 +31,9 @@ src/
     mod.rs          the state: `Viewer`, `Doc`, `Step`, `Status`, `Drag`
     keys.rs         actions, key bindings, the shortcut list
     files.rs        opening, folder listing, decoding ahead
-    edits.rs        the edit queue, undo, save and save as, the unsaved-edits dialog
+    edits.rs        the edit queue, undo and redo, save and save as, the unsaved-edits dialog
     crop_mode.rs    crop mode and screen/image coordinate conversion
-    zoom.rs         layout, zoom stops, zooming around a point
+    zoom.rs         layout, zooming smoothly around a point
     pointer.rs      clicks, drags, the wheel
     chrome.rs       on-screen message, full-screen bars, help, Escape
   ui/             drawing, one file per window region
@@ -149,27 +149,49 @@ Leaf's equivalent is the buffer of two pages either side of the visible ones
 and the thumbnails for the visible part of the sidebar. Reel has no
 equivalent: a video plays forward on its own.
 
+## Zoom
+
+A zoom sets where the view should end (`Viewer::zoom_to`), and each frame
+until then moves it closer (`Glide` in `viewer/zoom.rs`): about two thirds of
+what is left every 50 ms, over in 400 ms. `Viewer::zoom` and `pan` always
+hold what is on screen, so pointer math needs no special case; code that asks
+what zoom was chosen uses `zoom_goal` and `fitted`. A new zoom starts from
+what is on screen and multiplies the goal, so a spun wheel or a held key is
+one motion. Frames are only requested while a glide runs.
+
+Zooming around a point moves the image's center in step with the zoom, so the
+pan is interpolated by how far the *zoom* has come. That keeps the point still
+on the way, and also takes the pan smoothly to its limit when the view ends
+centered. The pan limits themselves apply only where the glide ends.
+
+There are no fixed stops. A key press or button is 1.25×, a held key repeats
+at 1.08×, and a step that ends close to fit or actual size ends exactly
+there. A wheel notch is about 1.26× (systems send it as three lines).
+
 ## Edits
 
-Rotate, crop and undo run one at a time on the background executor, each
+Rotate, flip, crop, undo and redo run one at a time on the background executor, each
 starting from the result of the one before (`viewer/edits.rs`). A generation
 counter (`load_gen`) drops results that land after another file was opened,
 the same idea as Leaf's `render_generation`.
 
-- **Rotate** turns the existing textures (and the decoded image, for a
-  picture that keeps one), by output rows across cores. A quarter turn is
-  exact, so this gives the same pixels as rebuilding the textures from the
+- **Rotate and flip** (`document::Turn`) move the pixels of the existing
+  textures (and of the decoded image, for a picture that keeps one), by
+  output rows across cores. No pixel changes, so this gives the same pixels as rebuilding the textures from the
   turned image, for a fraction of the work.
 - **Crop** reads the pixels back (`Picture::image`) and builds new textures
   from the cropped image. It is smaller than the original, so this is the
   cheaper side of the chain anyway.
-- **Undo** takes the cheapest route: a rotation is undone by turning back; a
+- **Undo** takes the cheapest route: a turn or flip is undone by turning back; a
   crop by building textures again for the image kept from before it, a few
   tens of milliseconds. The two most recent crops keep that image (the
   pixels only, 3 to 4 bytes a pixel for most photos). Older ones fall back
   to replaying the remaining edits on the original image, which is kept
   from the first edit on (`Doc::original`; until then the picture on screen
   is the original).
+- **Redo** applies the undone edit again, exactly like the first time. Only
+  the edits are kept (`Doc::undone`), no pixels. A new edit or a save clears
+  them.
 
 The file on disk changes only when you save. Save (`Ctrl S`) writes the edits
 over the open file; Save as (`Ctrl Shift S`) asks for a new name. Either way

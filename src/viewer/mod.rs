@@ -4,10 +4,10 @@
 //!
 //! - [`keys`]: actions, key bindings and the shortcut list
 //! - [`files`]: opening files and stepping through the folder
-//! - [`edits`]: rotate, crop and undo in the background, saving, and
+//! - [`edits`]: rotate, flip, crop, undo and redo in the background, saving, and
 //!   asking before unsaved edits are left
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
-//! - [`zoom`]: where the image sits, zoom stops, zooming around a point
+//! - [`zoom`]: where the image sits, zooming smoothly around a point
 //! - [`pointer`]: clicks, drags and the wheel
 //! - [`chrome`]: the on-screen message, full-screen bars, help, settings and Escape
 
@@ -53,6 +53,8 @@ pub struct Doc {
     pub original: Option<Arc<DynamicImage>>,
     pub picture: Picture,
     pub history: Vec<Step>,
+    /// Edits undone and not replaced by a new one, the next to redo last.
+    pub undone: Vec<Edit>,
     pub format: Option<ImageFormat>,
     pub bytes: u64,
     /// When the file was written, as of the decode; `None` once the pixels may
@@ -63,7 +65,7 @@ pub struct Doc {
 impl Doc {
     fn new(path: PathBuf, decoded: Decoded) -> Self {
         let Decoded { picture, format, bytes, modified } = decoded;
-        Self { path, original: None, picture, history: Vec::new(), format, bytes, modified }
+        Self { path, original: None, picture, history: Vec::new(), undone: Vec::new(), format, bytes, modified }
     }
 
     pub fn edited(&self) -> bool {
@@ -124,7 +126,10 @@ pub struct Viewer {
     pub(crate) retired: Vec<Arc<RenderImage>>,
 
     /// Device pixels per image pixel; `None` fits the image to the window.
+    /// While `glide` is set, this and `pan` are a step on the way.
     pub(crate) zoom: Option<f32>,
+    /// The zoom under way, if any.
+    pub(crate) glide: Option<zoom::Glide>,
     /// The zoom level being typed in the bottom bar, if any.
     pub(crate) zoom_entry: Option<zoom::ZoomEntry>,
     /// Offset of the image's center from the stage's center, in logical pixels.
@@ -187,6 +192,7 @@ impl Viewer {
             leaving: None,
             retired: Vec::new(),
             zoom: None,
+            glide: None,
             zoom_entry: None,
             pan: (0., 0.),
             stage: Rc::default(),

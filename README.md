@@ -15,12 +15,12 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | --- | --- |
 | Open | File picker, `still photo.jpg`, Open with. Left and Right step through the folder. |
 | Formats | PNG, JPEG, GIF, WebP, BMP, TIFF, ICO. Camera rotation (EXIF) is applied. |
-| Zoom | Fit to window, actual size, keyboard steps up to 3200%, wheel or pinch to zoom at the pointer, drag or two-finger scroll to pan, right out to the corners |
-| Rotate | 90° either way |
+| Zoom | Fit to window, actual size, smooth zoom up to 3200% with the keys (hold to keep going), or with the wheel or a pinch at the pointer, drag or two-finger scroll to pan, right out to the corners |
+| Rotate and flip | 90° either way, mirrored horizontally or vertically |
 | Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
 | Details | Dimensions, format and file size in the title bar; the crop size while cropping |
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Leaving an edited image or closing the window without saving asks first |
-| Undo | Every rotate and crop, back to the original |
+| Undo and redo | Every rotate, flip and crop, back to the original and forward again |
 | Shortcuts | Press `?` in the app for the full list |
 | Themes | Charcoal, Midnight, Graphite or the light Paper, in any accent, for all three apps or just this one (`Ctrl ,`). A saved theme shows up in Still, Reel and Leaf; export it as a `.theme` file to share, or import one you're sent |
 | Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
@@ -41,10 +41,12 @@ keys in Still, Reel and Leaf.
 | `Ctrl =` `Ctrl -` / wheel | Zoom in / out |
 | `Ctrl 0` / `Ctrl 1` | Fit to window / actual size (double-click toggles) |
 | `R` / `Shift R` | Rotate right / left |
+| `H` / `V` | Flip horizontally / vertically |
 | `C` | Crop: drag to move, resize or redraw the frame |
 | `A` / `X` | While cropping: next aspect ratio / portrait or landscape |
 | `Enter` / `Esc` | Apply / cancel the crop |
 | `Ctrl Z` | Undo |
+| `Ctrl Y` or `Ctrl Shift Z` | Redo (⌘ Shift Z on macOS) |
 | `Ctrl S` | Save the edits over the file |
 | `Ctrl Shift S` | Save as a new file |
 | `F` / `F11` | Full screen (`Esc` leaves it) |
@@ -52,7 +54,7 @@ keys in Still, Reel and Leaf.
 
 Large images open in the background and are shown from a set of
 pre-scaled copies, so a 50-megapixel photo in a small window draws as fast
-as a small one. Rotating and cropping work on the full-resolution image.
+as a small one. Rotating, flipping and cropping work on the full-resolution image.
 The images either side are read ahead so Left and Right are instant, and
 kept at screen size, so stepping through a folder of large photos stays
 light on memory.

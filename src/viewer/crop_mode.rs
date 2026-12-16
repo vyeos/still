@@ -66,6 +66,7 @@ impl Viewer {
         let bounds = self.image_bounds();
         self.crop = Some(CropState { rect: Rect::full(bounds), aspect: Aspect::Free, portrait: bounds.1 > bounds.0 });
         self.crop_hover = None;
+        self.glide = None;
         self.zoom = None;
         self.pan = (0., 0.);
         cx.notify();
@@ -120,6 +121,7 @@ impl Viewer {
         self.crop = None;
         self.drag = None;
         if (x, y, w, h) != (0, 0, size.0, size.1) {
+            self.glide = None;
             self.zoom = None;
             self.queue(Job::Apply(Edit::Crop { x, y, w, h }), cx);
         }
