@@ -73,11 +73,13 @@ Drawn for the app in a hairline style, in `assets/icons`.
 - Colors come from the element (`text_color`), never from the SVG.
 - The window caption buttons (minimize, maximize, close) are thinner still
   (1 px) and follow the platform's look.
-- The app icon and brand mark are the one filled shape: a sun resting on
-  still water, mirrored once below (`assets/brand/logo.svg`, and
-  `icons/still.svg` at 15 px in the accent). Reel and Leaf share the same
-  charcoal tile and flat style: a punched-out film reel, and a leaf split by
-  its midrib.
+- The app icon (`assets/brand/logo.svg`) is the one place with gradients and
+  depth: the same sun in glass on a white water line, mirrored in slices
+  below, lit from above on a dark tile. Reel and Leaf are drawn the same way:
+  a metal film reel, and a folded leaf. `logo-small.svg` is a simpler drawing
+  for 16–32 px. The same icon is the mark
+  in the title bar, at 16 px, and fills the empty screen beside the text, at
+  240 px. Both are rendered from the SVGs by `build.rs`.
 
 ## Color
 

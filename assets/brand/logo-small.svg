@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- The Still mark for 16-32 px: full-bleed tile, the mark drawn larger. -->
-  <rect x="0" y="0" width="256" height="256" rx="60" fill="#1b1e24"/>
-  <g fill="#55b4d4">
-    <path d="M68 128A60 60 0 0 1 188 128Z"/>
-    <rect x="40" y="142" width="176" height="20"/>
-    <rect x="76" y="176" width="104" height="16" fill-opacity="0.55"/>
-  </g>
+<!-- The Still mark for 16-32 px: full-bleed tile, a larger sun, two bold reflections. -->
+<defs><linearGradient id="t" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="256"><stop offset="0" stop-color="#2c4957"/><stop offset="0.55" stop-color="#121217"/><stop offset="1" stop-color="#142229"/></linearGradient>
+<linearGradient id="w" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="256"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dcdde4"/></linearGradient>
+<linearGradient id="s" gradientUnits="userSpaceOnUse" x1="0" y1="50" x2="0" y2="130"><stop offset="0" stop-color="#c4effc"/><stop offset="1" stop-color="#3f9dbf"/></linearGradient></defs>
+<rect width="256" height="256" rx="58" fill="url(#t)"/>
+<path d="M60 124A68 68 0 0 1 196 124Z" fill="url(#s)"/><rect x="28" y="120" width="200" height="22" rx="11" fill="url(#w)"/><rect x="62" y="156" width="132" height="20" rx="10" fill="#4aa6c6"/><rect x="84" y="188" width="88" height="16" rx="8" fill="#347a94"/>
 </svg>

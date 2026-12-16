@@ -109,7 +109,7 @@ impl Viewer {
                 .flex()
                 .items_center()
             .child(
-                // The oversized Still mark as quiet texture, at the column's right.
+                // The app icon, at the column's right.
                 div()
                     .absolute()
                     .top_0()
@@ -117,7 +117,7 @@ impl Viewer {
                     .right_0()
                     .flex()
                     .items_center()
-                    .child(svg().path("icons/still.svg").size(px(240.)).text_color(theme::hover())),
+                    .child(img(crate::assets::LOGO).size(px(240.))),
             )
             .child(
                 div()

@@ -1,11 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Still: a sun resting on still water, mirrored once below. Flat shapes in
-       the accent on the shared charcoal tile, like Reel and Leaf. -->
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="#1b1e24"/>
-  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
-  <g fill="#55b4d4">
-  <path d="M76 132A52 52 0 0 1 180 132Z"/>
-  <rect x="52" y="146" width="152" height="14"/>
-  <rect x="84" y="172" width="88" height="12" fill-opacity="0.55"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="72 72 880 880" width="256" height="256">
+<!-- Still: a glass sun resting on a white water line, mirrored in slices below.
+     Lit from above on the dark tile shared with Hull, Reel, Still and Leaf. -->
+<defs>
+<linearGradient id="t1" gradientUnits="userSpaceOnUse" x1="405" y1="75" x2="619" y2="949"><stop offset="0" stop-color="#1d272f"/><stop offset=".55" stop-color="#0f0f14"/><stop offset="1" stop-color="#08080b"/></linearGradient>
+<radialGradient id="t2" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(347 100) scale(906 659)"><stop offset="0" stop-color="#55b4d4" stop-opacity=".22"/><stop offset=".6" stop-color="#55b4d4" stop-opacity="0"/></radialGradient>
+<linearGradient id="t3" gradientUnits="userSpaceOnUse" x1="0" y1="677" x2="0" y2="924"><stop offset="0" stop-color="#55b4d4" stop-opacity="0"/><stop offset="1" stop-color="#55b4d4" stop-opacity=".2"/></linearGradient>
+<linearGradient id="t4" gradientUnits="userSpaceOnUse" x1="250" y1="100" x2="460" y2="560"><stop offset="0" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="t5" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".2" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".05"/></linearGradient>
+<linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfbfd"/><stop offset="1" stop-color="#c4c5d0"/></linearGradient>
+<filter id="b10" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="10"/></filter><filter id="b42" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="42"/></filter><clipPath id="tc"><rect x="100" y="100" width="824" height="824" rx="185.4"/></clipPath><linearGradient id="sun" gradientUnits="userSpaceOnUse" x1="0" y1="296" x2="0" y2="500"><stop offset="0" stop-color="#d3f4fe"/><stop offset=".5" stop-color="#5dbddd"/><stop offset="1" stop-color="#2f86a6"/></linearGradient>
+<linearGradient id="rf" gradientUnits="userSpaceOnUse" x1="0" y1="546" x2="0" y2="745.92"><stop offset="0" stop-color="#57b7d8" stop-opacity=".92"/><stop offset=".5" stop-color="#3c93b2" stop-opacity=".62"/><stop offset="1" stop-color="#2d7e9c" stop-opacity=".28"/></linearGradient>
+<linearGradient id="rl" gradientUnits="userSpaceOnUse" x1="0" y1="546" x2="0" y2="745.92"><stop offset="0" stop-color="#d3f4fe" stop-opacity=".45"/><stop offset="1" stop-color="#d3f4fe" stop-opacity=".10"/></linearGradient>
+<radialGradient id="hot" gradientUnits="userSpaceOnUse" cx="472" cy="346" r="190"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<clipPath id="sc"><path d="M308 520V500A204 204 0 0 1 716 500V520Z"/></clipPath></defs>
+<rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#t1)"/><rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#t2)"/><rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#t3)"/>
+<g clip-path="url(#tc)"><path d="M308 520V500A204 204 0 0 1 716 500V520Z" fill="#55b4d4" opacity=".65" filter="url(#b42)"/><ellipse cx="512" cy="616" rx="230" ry="80" fill="#55b4d4" opacity=".30" filter="url(#b42)"/>
+<path d="M308 520V500A204 204 0 0 1 716 500V520Z" fill="url(#sun)"/><g clip-path="url(#sc)"><path d="M308 520V500A204 204 0 0 1 716 500V520Z" fill="url(#hot)"/><path d="M308 520V500A204 204 0 0 1 716 500V520Z" fill="none" stroke="#0d3a4b" stroke-opacity=".45" stroke-width="30" filter="url(#b10)"/><path d="M308 520V500A204 204 0 0 1 716 500V520Z" fill="none" stroke="#e8fbff" stroke-opacity=".75" stroke-width="7"/></g>
+<rect x="312.1" y="564" width="399.8" height="44" rx="22.0" fill="url(#rf)"/><rect x="313.1" y="565" width="397.8" height="42" rx="21.0" fill="none" stroke="url(#rl)" stroke-width="2"/><rect x="332.5" y="624" width="359.0" height="34" rx="17.0" fill="url(#rf)"/><rect x="333.5" y="625" width="357.0" height="32" rx="16.0" fill="none" stroke="url(#rl)" stroke-width="2"/><rect x="364.9" y="672" width="294.2" height="25" rx="12.5" fill="url(#rf)"/><rect x="365.9" y="673" width="292.2" height="23" rx="11.5" fill="none" stroke="url(#rl)" stroke-width="2"/><rect x="408.0" y="710" width="208.0" height="16" rx="8.0" fill="url(#rf)"/><rect x="409.0" y="711" width="206.0" height="14" rx="7.0" fill="none" stroke="url(#rl)" stroke-width="2"/><rect x="199" y="512" width="626" height="46" rx="23.0" fill="#000" opacity=".55" filter="url(#b10)"/>
+<rect x="199" y="500" width="626" height="46" rx="23.0" fill="url(#white)"/><path d="M222 503H802" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g>
+<rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#t4)"/><rect x="101.5" y="101.5" width="821" height="821" rx="184" fill="none" stroke="url(#t5)" stroke-width="3"/></svg>

@@ -5,10 +5,19 @@ use std::time::Duration;
 
 use gpui::{prelude::*, *};
 
+use crate::assets::MARKS;
 use crate::theme::{self, MONO_FONT, UI_FONT};
 
+/// The app icon beside the title, 16 px, drawn for the display's scale so it
+/// stays sharp.
 pub fn brand_mark() -> impl IntoElement {
-    svg().flex_none().path("icons/still.svg").size(px(15.)).text_color(theme::accent())
+    img(|window: &mut Window, cx: &mut App| {
+        let wanted = 16. * window.scale_factor();
+        let (_, path) = MARKS.iter().find(|(size, _)| *size as f32 >= wanted - 0.5).or(MARKS.last())?;
+        window.use_asset::<ImgResourceLoader>(&Resource::Embedded((*path).into()), cx)
+    })
+    .flex_none()
+    .size(px(16.))
 }
 
 /// Small label in tracked capitals. GPUI has no letter spacing, so each letter is its own box.
