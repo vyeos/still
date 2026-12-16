@@ -14,27 +14,14 @@ macro_rules! icons {
 }
 
 icons!(
-    "actual-size", "alert", "check", "close", "crop", "down", "fit", "flip-h", "flip-v", "folder", "fullscreen", "fullscreen-exit", "keyboard",
-    "next", "prev", "redo", "rotate", "rotate-ccw", "save", "settings", "swap", "undo", "win-close", "win-max", "win-min",
+    "actual-size", "alert", "check", "close", "crop", "down", "fit", "flip-h", "flip-v", "folder", "fullscreen", "fullscreen-exit", "keyboard", "look",
+    "next", "prev", "redo", "rotate", "rotate-ccw", "settings", "swap", "undo", "update", "win-close", "win-max", "win-min",
     "win-restore", "zoom-in", "zoom-out",
 );
 
-macro_rules! marks {
-    ($($size:literal),* $(,)?) => {
-        /// The app icon for the title bar: each size in pixels, and its path.
-        pub const MARKS: &[(u32, &str)] = &[$(($size, concat!("brand/mark-", $size, ".png"))),*];
-        /// The app icon in colour, rendered from `assets/brand` by `build.rs`.
-        const BRAND: &[(&str, &[u8])] = &[
-            (LOGO, include_bytes!(concat!(env!("OUT_DIR"), "/icon-512.png"))),
-            $((concat!("brand/mark-", $size, ".png"), include_bytes!(concat!(env!("OUT_DIR"), "/mark-", $size, ".png")))),*
-        ];
-    };
-}
-
-/// The whole app icon, for the empty screen.
+/// The whole app icon, for the empty screen: `build.rs` renders it from `assets/brand`.
 pub const LOGO: &str = "brand/logo.png";
-
-marks!(16, 20, 24, 28, 32, 40, 48);
+const BRAND: &[(&str, &[u8])] = &[(LOGO, include_bytes!(concat!(env!("OUT_DIR"), "/icon-512.png")))];
 
 pub struct Assets;
 
@@ -54,6 +41,10 @@ impl AssetSource for Assets {
 }
 
 /// Fonts compiled into the binary (SIL Open Font License, see assets/fonts).
+/// Windows brings its own (see `family::look`), so it carries none.
+#[cfg(windows)]
+pub const FONTS: &[&[u8]] = &[];
+#[cfg(not(windows))]
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/BarlowSemiCondensed-Regular.ttf"),
     include_bytes!("../assets/fonts/BarlowSemiCondensed-Medium.ttf"),

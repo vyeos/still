@@ -1,6 +1,8 @@
-//! Actions, their key bindings, and the shortcut list the help panel shows.
+//! Actions, their key bindings, and the shortcut list Settings shows.
 
 use gpui::{App, KeyBinding, actions};
+
+use crate::family::panel::Shortcuts;
 
 actions!(
     viewer,
@@ -26,7 +28,7 @@ actions!(
         SwapAspect,
         ToggleFullscreen,
         Escape,
-        ToggleHelp,
+        ToggleShortcuts,
         ToggleSettings,
         Quit,
     ]
@@ -44,8 +46,8 @@ pub const ZOOM_KEYS: &str = if cfg!(target_os = "macos") { "Cmd = / Cmd -" } els
 pub const FIT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd 0" } else { "Ctrl 0" };
 pub const ACTUAL_KEYS: &str = if cfg!(target_os = "macos") { "Cmd 1" } else { "Ctrl 1" };
 
-/// (key, description) pairs shown in the shortcuts panel, grouped.
-pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
+/// (key, description) pairs, grouped.
+const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "Browse",
         &[
@@ -85,11 +87,17 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             (ACTUAL_KEYS, "Actual size"),
             ("Double-click", "Fit / actual size"),
             ("F / F11", "Full screen"),
-            ("?", "This panel"),
-            (SETTINGS_KEYS, "Theme and updates"),
+            ("?", "Shortcuts"),
+            (SETTINGS_KEYS, "Settings"),
         ],
     ),
 ];
+
+/// The Shortcuts page of Settings.
+pub fn shortcuts() -> Shortcuts {
+    let row = |&(keys, what): &(&'static str, &'static str)| (keys.into(), what.into());
+    SHORTCUTS.iter().map(|(group, rows)| ((*group).into(), rows.iter().map(row).collect())).collect()
+}
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
@@ -120,8 +128,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
         KeyBinding::new("escape", Escape, ctx),
-        KeyBinding::new("shift-/", ToggleHelp, ctx),
-        KeyBinding::new("?", ToggleHelp, ctx),
+        KeyBinding::new("shift-/", ToggleShortcuts, ctx),
+        KeyBinding::new("?", ToggleShortcuts, ctx),
         KeyBinding::new("secondary-,", ToggleSettings, ctx),
         KeyBinding::new("secondary-q", Quit, None),
         KeyBinding::new("secondary-w", Quit, None),

@@ -90,7 +90,10 @@ impl Viewer {
                 }
             }
         }
-        if self.fullscreen && (!self.chrome_visible || self.last_poke.elapsed() > Duration::from_millis(250)) {
+        self.controls_hovered = [&self.dock, &self.top].iter().any(|bounds| bounds.get().contains(&event.position));
+        // Hiding the cursor makes Windows report the pointer once more, where it already was.
+        let moved = self.pointer.replace(event.position) != Some(event.position);
+        if moved && self.fullscreen && (!self.chrome_visible || self.last_poke.elapsed() > Duration::from_millis(250)) {
             self.reveal_chrome(cx);
         }
     }

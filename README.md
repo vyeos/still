@@ -6,7 +6,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 [GPUI](https://gpui.rs). Runs on Windows, macOS and Linux.
 
 <p align="center">
-  <img src="docs/screenshots/viewing.png" alt="Still showing a dusk landscape, with its dimensions in the title bar and the controls below" width="900">
+  <img src="docs/screenshots/viewing.png" alt="Still showing a dusk landscape, with its name in the title bar and the controls below" width="900">
 </p>
 
 ## Features
@@ -18,11 +18,11 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Zoom | Fit to window, actual size, smooth zoom up to 3200% with the keys (hold to keep going), or with the wheel or a pinch at the pointer, drag or two-finger scroll to pan, right out to the corners |
 | Rotate and flip | 90° either way, mirrored horizontally or vertically |
 | Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
-| Details | Dimensions, format and file size in the title bar; the crop size while cropping |
+| Details | Click the file's name for its path, dimensions, format and size; the crop size shows while cropping |
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Leaving an edited image or closing the window without saving asks first |
 | Undo and redo | Every rotate, flip and crop, back to the original and forward again |
 | Shortcuts | Press `?` in the app for the full list |
-| Themes | Charcoal, Midnight, Graphite or the light Paper, in any accent, for all three apps or just this one (`Ctrl ,`). A saved theme shows up in Still, Reel and Leaf; export it as a `.theme` file to share, or import one you're sent |
+| Look | Dark or light, the accent, the window's material, the corners, and the controls as floating islands or one bar (`Ctrl ,`), for Still, Reel and Leaf together or just this one. One [theme file](docs/DESIGN.md#the-theme-file) holds it all, with any color, font and text size |
 | Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
 
 <p align="center">
@@ -31,7 +31,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 
 ## Shortcuts
 
-On macOS, Ctrl is ⌘. Full screen, zoom and the shortcuts panel use the same
+On macOS, Ctrl is ⌘. Full screen, zoom, shortcuts and Settings use the same
 keys in Still, Reel and Leaf.
 
 | Key | Action |
@@ -51,6 +51,7 @@ keys in Still, Reel and Leaf.
 | `Ctrl Shift S` | Save as a new file |
 | `F` / `F11` | Full screen (`Esc` leaves it) |
 | `?` | All shortcuts |
+| `Ctrl ,` | Settings |
 
 Large images open in the background and are shown from a set of
 pre-scaled copies, so a 50-megapixel photo in a small window draws as fast
@@ -103,9 +104,11 @@ builds run in CI but haven't had much real-world use yet; issues welcome.
 [DESIGN.md](docs/DESIGN.md) has the design rules,
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) how the code is laid out and what
 keeps it fast, and [RELEASE.md](docs/RELEASE.md) how releases are built. Still shares its design
-with [Reel](https://github.com/vyeos/reel), the video player.
+with [Reel](https://github.com/vyeos/reel), the video player, and
+[Leaf](https://github.com/vyeos/leaf), the PDF reader.
 
-Still is MIT licensed, and its icons are its own. It bundles
+Still is MIT licensed, and its icons are its own. On Windows it uses the
+system's fonts; on macOS and Linux it bundles
 [Barlow Semi Condensed](https://github.com/jpt/barlow) and
 [Azeret Mono](https://github.com/displaay/azeret), both under the SIL Open Font
 License (see `assets/fonts`).

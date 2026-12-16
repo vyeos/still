@@ -9,7 +9,7 @@
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zooming smoothly around a point
 //! - [`pointer`]: clicks, drags and the wheel
-//! - [`chrome`]: the on-screen message, full-screen bars, help, settings and Escape
+//! - [`chrome`]: the on-screen message, full-screen controls, Settings and Escape
 
 mod chrome;
 pub mod crop_mode;
@@ -130,12 +130,17 @@ pub struct Viewer {
     pub(crate) zoom: Option<f32>,
     /// The zoom under way, if any.
     pub(crate) glide: Option<zoom::Glide>,
-    /// The zoom level being typed in the bottom bar, if any.
+    /// The zoom level being typed in the dock, if any.
     pub(crate) zoom_entry: Option<zoom::ZoomEntry>,
-    /// Offset of the image's center from the stage's center, in logical pixels.
+    /// Offset of the image's center from where it rests (see [`zoom::Clear`]), in logical pixels.
     pub(crate) pan: (f32, f32),
     /// The stage's bounds from the last paint, for pointer math.
     pub(crate) stage: Rc<Cell<Bounds<Pixels>>>,
+    /// The dock's bounds where it floats over the stage, empty where it doesn't:
+    /// what the fit keeps clear of, and what keeps the full-screen controls up.
+    pub(crate) dock: Rc<Cell<Bounds<Pixels>>>,
+    /// The same for the title bar in full screen.
+    pub(crate) top: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) drag: Option<Drag>,
     /// When the wheel last looked like a touchpad, so a whole swipe pans even
     /// if one of its steps happens to look like a mouse wheel notch.
@@ -143,10 +148,9 @@ pub struct Viewer {
     pub(crate) crop: Option<CropState>,
     pub(crate) crop_hover: Option<Handle>,
 
-    pub(crate) help: bool,
     /// The file-info panel under the name in the title bar.
     pub(crate) info_open: bool,
-    /// Theme and updates (shared with Reel and Leaf, see [`crate::family`]).
+    /// Look, shortcuts and updates (shared with Reel and Leaf, see [`crate::family`]).
     pub(crate) settings: Entity<Settings>,
     pub(crate) settings_open: bool,
     _settings_events: [Subscription; 2],
@@ -158,13 +162,15 @@ pub struct Viewer {
     pub(crate) chrome_visible: bool,
     pub(crate) chrome_gen: usize,
     pub(crate) controls_hovered: bool,
+    /// Where the pointer was last seen.
+    pub(crate) pointer: Option<Point<Pixels>>,
     pub(crate) hide_task: Option<Task<()>>,
     pub(crate) last_poke: Instant,
 }
 
 impl Viewer {
     pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let settings = cx.new(|cx| Settings::new(&crate::APP, cx));
+        let settings = cx.new(|cx| Settings::new(&crate::APP, keys::shortcuts(), cx));
         let settings_events = [
             cx.subscribe(&settings, |this, _, _: &Closed, cx| this.close_settings(cx)),
             // The title bar shows the update button.
@@ -196,11 +202,12 @@ impl Viewer {
             zoom_entry: None,
             pan: (0., 0.),
             stage: Rc::default(),
+            dock: Rc::default(),
+            top: Rc::default(),
             drag: None,
             touchpad_at: None,
             crop: None,
             crop_hover: None,
-            help: false,
             info_open: false,
             settings,
             settings_open: false,
@@ -212,6 +219,7 @@ impl Viewer {
             chrome_visible: true,
             chrome_gen: 0,
             controls_hovered: false,
+            pointer: None,
             hide_task: None,
             last_poke: Instant::now(),
         };

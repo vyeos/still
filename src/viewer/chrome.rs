@@ -1,22 +1,21 @@
-//! Everything around the image: the on-screen message, the full-screen bars
-//! that hide when the pointer rests, the help panel, and Escape.
+//! Everything around the image: the on-screen message, the full-screen controls
+//! that hide when the pointer rests, Settings, and Escape.
 
 use std::time::{Duration, Instant};
 
 use gpui::*;
 
 use super::Viewer;
+use crate::family::panel::Page;
 
 const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 const OSD_FOR: Duration = Duration::from_millis(1200);
 
 impl Viewer {
-    /// Closes the topmost thing: help or settings, then crop mode, then full screen.
+    /// Closes the topmost thing: the file info or Settings, then crop mode, then full screen.
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.info_open {
             self.info_open = false;
-        } else if self.help {
-            self.help = false;
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.crop.is_some() {
@@ -28,15 +27,11 @@ impl Viewer {
         cx.notify();
     }
 
-    pub(crate) fn toggle_help(&mut self, cx: &mut Context<Self>) {
-        self.help = !self.help;
-        self.settings_open = false;
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_open = !self.settings_open;
-        self.help = false;
+    /// Opens Settings at `page`, or closes it when it is there already.
+    pub(crate) fn toggle_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        let open = self.settings_open;
+        self.settings_open = self.settings.update(cx, |settings, cx| settings.toggle(page, open, cx));
+        self.info_open = false;
         cx.notify();
     }
 
@@ -45,12 +40,7 @@ impl Viewer {
         cx.notify();
     }
 
-    pub(crate) fn close_help(&mut self, cx: &mut Context<Self>) {
-        self.help = false;
-        cx.notify();
-    }
-
-    /// A short message in the corner of the stage.
+    /// A short message at the top of the stage.
     pub(crate) fn show_osd(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.osd = Some(text.into());
         self.osd_gen += 1;
@@ -68,7 +58,7 @@ impl Viewer {
         cx.notify();
     }
 
-    /// Full screen only: shows the bars and restarts the hide countdown.
+    /// Full screen only: shows the controls and restarts the hide countdown.
     pub(crate) fn reveal_chrome(&mut self, cx: &mut Context<Self>) {
         if !self.fullscreen {
             return;
@@ -84,7 +74,7 @@ impl Viewer {
             this.update(cx, |viewer, cx| {
                 let idle = viewer.fullscreen
                     && !viewer.controls_hovered
-                    && !viewer.help
+                    && !viewer.info_open
                     && !viewer.settings_open
                     && viewer.drag.is_none()
                     && viewer.crop.is_none()

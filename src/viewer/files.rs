@@ -19,6 +19,7 @@ use gpui::*;
 
 use super::{Doc, Status, Viewer, file_name};
 use crate::document::{self, Decoded, Picture};
+use crate::family::panel::Page;
 
 /// Images larger than this are not decoded ahead (each one costs about 5.3 bytes
 /// a pixel for its display textures, more if it keeps its pixels too); they load when opened.
@@ -47,7 +48,9 @@ impl Viewer {
         self.title = file_name(&path).into();
         self.path = Some(path.clone());
         self.status = Status::Loading;
-        self.help = false;
+        if self.settings.read(cx).page() == Page::Shortcuts {
+            self.settings_open = false;
+        }
         self.drag = None;
         self.crop = None;
         self.jobs.clear();

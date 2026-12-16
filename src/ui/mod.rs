@@ -4,32 +4,33 @@
 //! ┌──────────────────────── titlebar ────────────────────────┐
 //! │                                                          │
 //! │  stage: the image, crop overlay, empty / error states,   │
-//! │         on-screen message, help panel                    │
+//! │         on-screen message                                │
 //! │                                                          │
-//! ├──────────────── bars: view bar or crop bar ──────────────┤
-//! full screen: the title and bar float over the stage (bars)
+//! │     dock: browse, edit and view islands, or crop's own   │
+//! └──────────────────────────────────────────────────────────┘
+//! one bar (the theme's choice): the dock takes a row below the stage
+//! full screen: the title bar's contents and the dock float over the stage (dock)
 //! ```
 //!
-//! [`widgets`] holds the small shared pieces (buttons, labels, keys, tooltips).
-//! Colors and fonts are in [`crate::theme`]; the rules behind them in docs/DESIGN.md.
+//! The widgets are [`crate::family::kit`]'s. Colors, shapes and fonts are in
+//! [`crate::theme`]; the rules behind them in docs/DESIGN.md.
 
-mod bars;
 mod dialog;
-mod help;
-mod info;
+mod dock;
 mod stage;
 mod titlebar;
-pub mod widgets;
 
 use gpui::{prelude::*, *};
 
 use crate::document::{self, Turn};
-use crate::theme::{self, UI_FONT};
+use crate::family::kit;
+use crate::family::panel::Page;
+use crate::theme;
 use crate::viewer::zoom::EntryKey;
 use crate::viewer::{LeaveAnswer, Viewer};
 use crate::viewer::keys::{
     ApplyCrop, CycleAspect, Escape, FlipH, FlipV, Next, Open, Prev, Quit, Redo, RotateCcw, RotateCw, Save, SaveAs,
-    SwapAspect, ToggleCrop, ToggleFullscreen, ToggleHelp, ToggleSettings, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    SwapAspect, ToggleCrop, ToggleFullscreen, ToggleSettings, ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
 impl Render for Viewer {
@@ -38,13 +39,13 @@ impl Render for Viewer {
 
         let fullscreen = self.fullscreen;
         let leaving = self.leaving.as_ref().map(|l| l.name.clone());
-        let hide_cursor = fullscreen && !self.chrome_visible && leaving.is_none();
+        // Islands are on the stage instead.
+        let bar = if fullscreen || theme::islands() { None } else { self.render_dock(window, cx) };
         let this = cx.entity().downgrade();
 
         let typing = self.zoom_entry.is_some();
 
-        div()
-            .id("viewer")
+        kit::window_root("viewer", window)
             // While the unsaved-edits dialog is up or a zoom level is typed, the viewer's
             // shortcuts (1, 0, -, R…) are off: GPUI matches bindings before key listeners see the key.
             .key_context(if leaving.is_some() {
@@ -85,14 +86,6 @@ impl Render for Viewer {
                     this.zoom_entry_key(key, window, cx);
                 }))
             })
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme::stage())
-            .font_family(UI_FONT)
-            .text_size(px(theme::UI_SIZE))
-            .text_color(theme::text())
-            .when(hide_cursor, |d| d.cursor(CursorStyle::None))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
             .on_action(cx.listener(|this, _: &Prev, window, cx| this.step_file(-1, window, cx)))
             .on_action(cx.listener(|this, _: &Next, window, cx| this.step_file(1, window, cx)))
@@ -114,8 +107,8 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| this.toggle_help(cx)))
-            .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(cx)))
+            .on_action(cx.listener(|this, _: &ToggleShortcuts, _, cx| this.toggle_settings(Page::Shortcuts, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(Page::Look, cx)))
             // Handled here rather than app-wide so unsaved edits are asked about first.
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.leave_then(window, cx, |_, _, cx| cx.quit())))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
@@ -149,14 +142,15 @@ impl Render for Viewer {
             )
             .when(!fullscreen, |d| d.child(self.render_titlebar(window, cx)))
             .child(self.render_stage(window, cx))
-            .when(!fullscreen, |d| d.child(self.render_bottom_bar(window, cx)))
+            .children(bar)
             .when(self.info_open, |d| {
-                d.child(info::dismiss_layer().on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                d.child(kit::dismiss_layer().on_any_mouse_down(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.info_open = false;
                     cx.notify();
                 })))
             })
+            .when(self.settings_open, |d| d.child(self.settings.clone()))
             .when_some(leaving, |d, name| d.child(self.render_leave_dialog(name, cx)))
     }
 }
@@ -191,6 +185,11 @@ impl Viewer {
             window.set_window_title(&title);
             self.window_title = title;
         }
+    }
+
+    /// Full screen with the controls gone: the cursor goes with them.
+    pub(crate) fn cursor_hidden(&self) -> bool {
+        self.fullscreen && !self.chrome_visible && self.leaving.is_none()
     }
 
     /// "4032×3024 · JPEG · 2.4 MB"

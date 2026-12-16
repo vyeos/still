@@ -11,6 +11,8 @@ use gpui::*;
 
 use super::Viewer;
 use super::crop_mode::CROP_INSET;
+use crate::family::kit::{ISLAND_GAP, TITLEBAR_H, dock_room};
+use crate::theme;
 
 /// The zoom range, in device pixels per image pixel. An image that fits the
 /// window at less than the minimum still zooms out to fit.
@@ -30,9 +32,9 @@ const GLIDE_FOR: Duration = Duration::from_millis(400);
 /// How the image is shown: its zoom, and where its center is.
 #[derive(Clone, Copy, Default)]
 pub struct View {
-    /// Device pixels per image pixel; `None` fits the image to the stage.
+    /// Device pixels per image pixel; `None` fits the image to the free area.
     pub zoom: Option<f32>,
-    /// Offset of the image's center from the stage's, in logical pixels.
+    /// Offset of the image's center from the free area's, in logical pixels.
     pub pan: (f32, f32),
     /// On its way to another zoom: the pan is taken as it is, because the
     /// limits of the zooms passed through would make it jump.
@@ -79,37 +81,64 @@ fn catch_fit(from: f32, to: f32, fit: f32) -> f32 {
     if off(to) < 0.02 && off(to) < off(from) { fit } else { to }
 }
 
-/// Where the image sits on screen for a given stage and zoom.
+/// Where the image sits on screen for a given free area and zoom.
 #[derive(Clone, Copy)]
 pub struct Layout {
     pub rect: Bounds<Pixels>,
     /// Device pixels per image pixel.
     pub zoom: f32,
     pub fit: f32,
-    /// The pan, limited so the image always reaches the stage's center (but see
+    /// The pan, limited so the image always reaches the area's center (but see
     /// [`View::gliding`]).
     pub pan: (f32, f32),
-    /// Whether the image is larger than the stage and can be dragged.
+    /// Whether the image is larger than the free area and can be dragged.
     pub pannable: bool,
 }
 
-/// `inset` keeps a margin around a fitted image.
-pub fn layout(stage: Bounds<Pixels>, image: (u32, u32), view: View, scale: f32, inset: f32) -> Layout {
+/// What a fitted image keeps clear of on the stage: a margin all round, and the
+/// controls that float over it. What is left is the free area: a fitted image
+/// fills it, a zoomed one is centered on it and runs on under the controls.
+#[derive(Clone, Copy, Default)]
+pub struct Clear {
+    pub margin: f32,
+    /// Covered along the top (the title bar, where it floats).
+    pub top: f32,
+    /// Covered along the bottom, where the dock floats: down from the dock's top
+    /// edge, which is higher when its groups wrap, and at least this much.
+    pub bottom: Option<f32>,
+}
+
+impl Clear {
+    /// The free area of `stage`; `dock` is where the dock was laid out.
+    pub fn area(&self, stage: Bounds<Pixels>, dock: Bounds<Pixels>) -> Bounds<Pixels> {
+        let bottom = self.bottom.map_or(0., |least| {
+            let covered = if dock.size.height > px(0.) { f32::from(stage.bottom() - dock.origin.y) } else { 0. };
+            covered.max(least)
+        });
+        let (w, h) = (f32::from(stage.size.width), f32::from(stage.size.height));
+        Bounds::new(
+            stage.origin + point(px(self.margin), px(self.top + self.margin)),
+            size(px((w - 2. * self.margin).max(1.)), px((h - self.top - bottom - 2. * self.margin).max(1.))),
+        )
+    }
+}
+
+/// `area` is the free part of the stage, see [`Clear`].
+pub fn layout(area: Bounds<Pixels>, image: (u32, u32), view: View, scale: f32) -> Layout {
     let View { zoom, pan, gliding } = view;
     let (iw, ih) = (image.0.max(1) as f32, image.1.max(1) as f32);
-    let (sw, sh) = (f32::from(stage.size.width).max(1.), f32::from(stage.size.height).max(1.));
-    let (fw, fh) = ((sw - 2. * inset).max(1.), (sh - 2. * inset).max(1.));
+    let (aw, ah) = (f32::from(area.size.width).max(1.), f32::from(area.size.height).max(1.));
     // Fit never enlarges: a small image shows at its actual size.
-    let fit = (fw * scale / iw).min(fh * scale / ih).min(1.);
+    let fit = (aw * scale / iw).min(ah * scale / ih).min(1.);
     let zoom = zoom.unwrap_or(fit);
     let (w, h) = (iw * zoom / scale, ih * zoom / scale);
-    // An image larger than the stage pans until any edge (so any corner) reaches
-    // the stage's center; one that fits stays centered.
-    let pannable = w - sw > 1. || h - sh > 1.;
+    // An image larger than the area pans until any edge (so any corner) reaches
+    // the area's center; one that fits stays centered.
+    let pannable = w - aw > 1. || h - ah > 1.;
     let (max_x, max_y) = if pannable { (w / 2., h / 2.) } else { (0., 0.) };
     let pan = if gliding { pan } else { (pan.0.clamp(-max_x, max_x), pan.1.clamp(-max_y, max_y)) };
-    let cx = f32::from(stage.origin.x) + sw / 2. + pan.0;
-    let cy = f32::from(stage.origin.y) + sh / 2. + pan.1;
+    let cx = f32::from(area.origin.x) + aw / 2. + pan.0;
+    let cy = f32::from(area.origin.y) + ah / 2. + pan.1;
     Layout {
         rect: Bounds::new(point(px(cx - w / 2.), px(cy - h / 2.)), size(px(w), px(h))),
         zoom,
@@ -130,7 +159,7 @@ fn format_percent(zoom: f32) -> String {
     if percent < 10. { format!("{percent:.1}") } else { format!("{}", percent.round()) }
 }
 
-/// The zoom level being typed in the bottom bar, as a percentage.
+/// The zoom level being typed in the dock, as a percentage.
 pub struct ZoomEntry {
     pub text: String,
     /// The text is still the current zoom, shown selected: the first key replaces it.
@@ -202,14 +231,35 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// Margin around a fitted image: crop mode keeps room for the handles.
-    pub(crate) fn inset(&self) -> f32 {
-        if self.crop.is_some() { CROP_INSET } else { 0. }
+    /// What the fit keeps clear of: the islands, and in crop mode room for the
+    /// handles. In full screen the controls come and go, so the image ignores
+    /// them; while cropping they stay, and every handle has to be in reach.
+    pub(crate) fn clear(&self) -> Clear {
+        let cropping = self.crop.is_some();
+        let island = (dock_room() - ISLAND_GAP).max(0.);
+        let floating = if self.fullscreen { cropping } else { theme::islands() };
+        Clear {
+            margin: match (cropping, floating) {
+                (true, _) => CROP_INSET,
+                (_, true) => ISLAND_GAP,
+                _ => 0.,
+            },
+            top: match (self.fullscreen && cropping, theme::islands()) {
+                (true, true) => island,
+                (true, false) => TITLEBAR_H,
+                _ => 0.,
+            },
+            bottom: floating.then_some(island),
+        }
     }
 
     pub(crate) fn layout_now(&self, window: &Window) -> Option<Layout> {
         let doc = self.doc.as_ref()?;
-        Some(layout(self.stage.get(), doc.picture.size(), self.view(), window.scale_factor(), self.inset()))
+        Some(layout(self.free_area(), doc.picture.size(), self.view(), window.scale_factor()))
+    }
+
+    fn free_area(&self) -> Bounds<Pixels> {
+        self.clear().area(self.stage.get(), self.dock.get())
     }
 
     /// How the image is shown right now, part way through a glide or not.
@@ -268,8 +318,8 @@ impl Viewer {
         let target = target.filter(|z| (z / before.fit - 1.).abs() > 0.001);
         let new_zoom = target.unwrap_or(before.fit);
 
-        let stage = self.stage.get();
-        let center = stage.center();
+        let area = self.free_area();
+        let center = area.center();
         let anchor = anchor.unwrap_or(center);
         let image_center = before.rect.center();
         let ratio = new_zoom / before.zoom;
@@ -281,7 +331,7 @@ impl Viewer {
         self.glide = Some(Glide {
             from: (before.zoom, before.pan),
             to: target,
-            to_pan: layout(stage, doc.picture.size(), end, window.scale_factor(), self.inset()).pan,
+            to_pan: layout(area, doc.picture.size(), end, window.scale_factor()).pan,
             started: Instant::now(),
         });
         cx.notify();
@@ -323,7 +373,7 @@ impl Viewer {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{GLIDE_FOR, Glide, HELD_ZOOM, STEP_ZOOM, View, catch_fit, layout, step_from};
+    use super::{Clear, GLIDE_FOR, Glide, HELD_ZOOM, STEP_ZOOM, View, catch_fit, layout, step_from};
     use gpui::{Bounds, Pixels, point, px, size};
 
     fn stage() -> Bounds<Pixels> {
@@ -334,7 +384,7 @@ mod tests {
     fn zoomed_image_pans_until_a_corner_reaches_the_center() {
         // 1000x1000 at 2x is 2000 logical pixels a side.
         let view = View { zoom: Some(2.), pan: (5000., -5000.), gliding: false };
-        let at = layout(stage(), (1000, 1000), view, 1., 0.);
+        let at = layout(stage(), (1000, 1000), view, 1.);
         assert!(at.pannable);
         assert_eq!(at.pan, (1000., -1000.));
         // The image's top-left corner sits on the stage's center.
@@ -344,9 +394,55 @@ mod tests {
     #[test]
     fn image_that_fits_stays_centered() {
         let view = View { zoom: Some(1.), pan: (100., 100.), gliding: false };
-        let at = layout(stage(), (400, 300), view, 1., 0.);
+        let at = layout(stage(), (400, 300), view, 1.);
         assert!(!at.pannable);
         assert_eq!(at.pan, (0., 0.));
+    }
+
+    /// A dock whose top edge is `up` pixels above the bottom of the stage.
+    fn dock(up: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(8.), px(600. - up)), size(px(784.), px(up - 14.)))
+    }
+
+    #[test]
+    fn fitted_image_keeps_clear_of_the_islands() {
+        let clear = Clear { margin: 14., top: 0., bottom: Some(56.) };
+        for (up, rows) in [(56., 1), (106., 2)] {
+            let area = clear.area(stage(), dock(up));
+            for image in [(4000, 500), (500, 4000), (4000, 3000)] {
+                let at = layout(area, image, View::default(), 2.).rect;
+                assert!(f32::from(at.bottom()) <= 600. - up - 14. + 0.01, "{image:?} over {rows} rows");
+                assert!(at.origin.y >= px(13.99) && at.origin.x >= px(13.99) && at.right() <= px(786.01));
+            }
+        }
+        // Before the dock was ever laid out, a row of islands is expected.
+        assert_eq!(clear.area(stage(), Bounds::default()), clear.area(stage(), dock(56.)));
+    }
+
+    #[test]
+    fn nothing_floating_leaves_the_whole_stage() {
+        let area = Clear::default().area(stage(), dock(56.));
+        assert_eq!(area, stage());
+        let at = layout(area, (1600, 1200), View::default(), 1.);
+        assert_eq!(at.rect, stage());
+    }
+
+    #[test]
+    fn image_reaching_under_the_islands_can_be_dragged_out() {
+        let area = Clear { margin: 14., top: 0., bottom: Some(56.) }.area(stage(), dock(56.));
+        // 560 tall fits the stage, not the part above the islands.
+        let view = View { zoom: Some(1.), pan: (0., -20.), gliding: false };
+        let at = layout(area, (400, 560), view, 1.);
+        assert!(at.pannable);
+        assert_eq!(at.pan, (0., -20.));
+    }
+
+    #[test]
+    fn stage_too_small_for_the_controls_still_shows_something() {
+        let tiny = Bounds::new(point(px(0.), px(42.)), size(px(20.), px(40.)));
+        let area = Clear { margin: 14., top: 0., bottom: Some(56.) }.area(tiny, Bounds::default());
+        assert!(area.size.width >= px(1.) && area.size.height >= px(1.));
+        assert!(layout(area, (4000, 3000), View::default(), 2.).zoom > 0.);
     }
 
     #[test]

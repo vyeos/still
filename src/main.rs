@@ -1,11 +1,11 @@
 //! Still: a minimal, fast image viewer.
 //!
 //! - [`viewer`]: what is open and how it is shown (files, edits, crop, zoom, pointer)
-//! - [`ui`]: drawing the window, one file per region, plus shared widgets
+//! - [`ui`]: drawing the window, one file per region
 //! - [`document`]: decoding, display textures, edits and saving (no UI)
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
-//! - [`theme`]: colors and fonts, from the theme in use
-//! - [`family`]: what Still shares with Reel and Leaf: themes, updates, the Settings panel
+//! - [`theme`]: the look, from the theme file
+//! - [`family`]: what Still shares with Reel and Leaf: the look, the widgets, Settings, updates
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
 //! - [`assets`]: embedded icons and fonts
 
@@ -15,6 +15,7 @@
 mod assets;
 mod crop;
 mod document;
+#[allow(dead_code)] // The same in every app, and not every app uses all of it.
 mod family;
 mod platform;
 mod theme;
@@ -69,7 +70,7 @@ fn main() {
             titlebar: Some(TitlebarOptions {
                 title: Some("Still".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(13.), px(13.))),
+                traffic_light_position: Some(point(px(14.), px(14.))),
             }),
             window_min_size: Some(size(px(560.), px(360.))),
             app_id: Some(platform::APP_ID.into()),

@@ -17,7 +17,7 @@ and shipping are in [RELEASE.md](RELEASE.md).
 | Where decoding runs | GPUI's background executor, plus rayon  | One dedicated worker thread (PDFium isn't thread-safe) | The backend's own thread (main thread on macOS) |
 | What is decoded     | The whole image, once                   | One page at one zoom, on demand                | A stream of frames, continuously                 |
 | What reaches GPUI   | A chain of BGRA textures, halving in size | One BGRA image per page per zoom level        | The newest frame, already scaled and turned      |
-| UI library          | Plain GPUI, own widgets                 | Plain GPUI, own widgets                        | Plain GPUI, own widgets                          |
+| UI library          | Plain GPUI, the shared widgets          | Plain GPUI, the shared widgets                 | Plain GPUI, the shared widgets                   |
 | Code layout         | `viewer/` by concern, `ui/` by region   | `viewer/` by concern, `ui/` by region          | One `player.rs`                                  |
 
 ## Code layout
@@ -35,16 +35,15 @@ src/
     crop_mode.rs    crop mode and screen/image coordinate conversion
     zoom.rs         layout, zooming smoothly around a point
     pointer.rs      clicks, drags, the wheel
-    chrome.rs       on-screen message, full-screen bars, help, Escape
+    chrome.rs       on-screen message, full-screen controls, Settings, Escape
   ui/             drawing, one file per window region
     mod.rs          `Render for Viewer`, per-frame bookkeeping
-    titlebar.rs     title bar and window controls
+    titlebar.rs     the file's name and info, Open, Shortcuts, Settings
     stage.rs        the image, crop overlay, empty / loading / error states
-    bars.rs         view bar, crop bar, full-screen overlay
+    dock.rs         the controls along the bottom, full-screen overlay
     dialog.rs       the unsaved-edits dialog
-    help.rs         the shortcuts panel
-    widgets.rs      buttons, labels, keys, tooltips
-  theme.rs        colors and fonts
+  family/         shared with Reel and Leaf: the look, the widgets, Settings, updates
+  theme.rs        the shared look, plus the crop overlay's colors
   platform.rs     app id, macOS menu and Dock icon, file URLs
   assets.rs       icons and fonts compiled into the binary
 ```
@@ -168,6 +167,21 @@ There are no fixed stops. A key press or button is 1.25×, a held key repeats
 at 1.08×, and a step that ends close to fit or actual size ends exactly
 there. A wheel notch is about 1.26× (systems send it as three lines).
 
+## Keeping clear of the controls
+
+With islands the dock floats over the stage, so the image isn't fitted to the
+stage but to its free area (`Clear` in `viewer/zoom.rs`). That depends on how
+many rows the dock wraps to, which only layout knows. So the stage and the dock
+note their bounds as they are laid out (`Viewer::watch_bounds`), and the image,
+painted after all layout is done, uses this frame's: it is never a frame behind.
+Pointer math reads the same bounds. What was worked out before layout (the zoom
+level shown) catches up on one more frame, asked for only when bounds changed.
+
+The free area's center is where the image rests at every zoom, so zooming from
+fit to anything and back has no jump, and an image larger than the area can be
+dragged out from under the islands. With one bar, and in full screen, the free
+area is the whole stage.
+
 ## Edits
 
 Rotate, flip, crop, undo and redo run one at a time on the background executor, each
@@ -215,26 +229,26 @@ name picker or a failed save keeps the image open.
 
 ## Shared code: `src/family`
 
-Themes, updates and the Settings panel are the same in Still, Reel and Leaf.
+The look, the widgets, Settings and updates are the same in Still, Reel and Leaf.
 They live in `src/family/`, a folder copied, not linked, between the three
 repositories so each one still builds on its own. Change it in one app and
 copy the folder to the other two; nothing in it names the app, which passes
 itself in as `family::AppInfo` (`main.rs`).
 
-- `palette.rs`: the colors a theme sets, the built-in themes, the `.theme`
-  format, and `Look`, the colors the UI draws with. `theme.rs` reads the
-  current `Look` from a thread-local on every call, so a theme change is a
-  `set_look` plus a redraw.
-- `themes.rs`: the shared folder (`%APPDATA%\vyeos`,
-  `~/Library/Application Support/vyeos`, `~/.config/vyeos`), with saved
-  themes in `themes/`, the all-apps choice in `theme.txt` and each app's own
-  in `apps/<app>.txt`. Files are written through a rename, and a timer
-  compares their timestamps, so a theme picked in one app reaches the others
-  within a couple of seconds.
+- `file.rs`: `theme.toml` in the shared folder (`%APPDATA%\vyeos`,
+  `~/Library/Application Support/vyeos`, `~/.config/vyeos`): a `[look]`
+  section for every app and one per app on top. Settings changes single lines
+  and keeps the rest of the file, comments too.
+- `look.rs`: every color, the corners, the fonts, the text size and the
+  window's material, worked out from that file. Drawing code reads them from a
+  thread-local on every call (through `theme.rs`), so a change is a `set` plus
+  a redraw.
+- `kit.rs`: the widgets: title bar, dock, buttons, menus, dialogs, tooltips,
+  messages, the empty and error screens.
+- `panel.rs`: the Settings window (Look, Shortcuts, Updates) and the title
+  bar's update button. It owns the theme and looks at the file's timestamp on
+  a timer, so a change made by hand or in another app shows within two seconds.
 - `update.rs`: release checks, downloads and installs (see RELEASE.md).
-- `panel.rs`: the Settings panel (a GPUI view the app shows like its
-  shortcuts panel) and the title bar's update button. It draws with plain
-  GPUI and `theme::*`, not the app's widgets, so it stays the same code.
 
 ## Patterns all three share
 

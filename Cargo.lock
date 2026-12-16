@@ -5015,7 +5015,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "still"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -5026,6 +5026,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "raw-window-handle",
  "rayon",
  "resvg",
  "sha2 0.10.9",
