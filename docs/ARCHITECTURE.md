@@ -239,12 +239,14 @@ itself in as `family::AppInfo` (`main.rs`).
   `~/Library/Application Support/vyeos`, `~/.config/vyeos`): a `[look]`
   section for every app and one per app on top. Settings changes single lines
   and keeps the rest of the file, comments too.
-- `look.rs`: every color, the corners, the fonts, the text size and the
-  window's material, worked out from that file. Drawing code reads them from a
-  thread-local on every call (through `theme.rs`), so a change is a `set` plus
+- `look.rs`: every color, the corners, the fonts and the text size, worked out
+  from that file. Drawing code reads them from a thread-local on every call (through `theme.rs`), so a change is a `set` plus
   a redraw.
 - `kit.rs`: the widgets: title bar, dock, buttons, menus, dialogs, tooltips,
   messages, the empty and error screens.
+- `icons/` and `icons.rs`: the icons, and the list that puts them in the binary.
+- `input.rs`: the text input (GPUI's example, ported).
+- `fonts.rs`: the list of installed fonts behind Settings' font rows.
 - `panel.rs`: the Settings window (Look, Shortcuts, Updates) and the title
   bar's update button. It owns the theme and looks at the file's timestamp on
   a timer, so a change made by hand or in another app shows within two seconds.

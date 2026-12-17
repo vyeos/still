@@ -44,14 +44,18 @@ impl Render for Viewer {
         let this = cx.entity().downgrade();
 
         let typing = self.zoom_entry.is_some();
+        let searching = self.settings_open && self.settings.read(cx).typing();
 
         kit::window_root("viewer", window)
             // While the unsaved-edits dialog is up or a zoom level is typed, the viewer's
             // shortcuts (1, 0, -, R…) are off: GPUI matches bindings before key listeners see the key.
+            // The same while the search in Settings has the letters.
             .key_context(if leaving.is_some() {
                 "Dialog"
             } else if typing {
                 "ZoomEntry"
+            } else if searching {
+                "Searching"
             } else {
                 "Viewer"
             })

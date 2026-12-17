@@ -54,6 +54,7 @@ fn main() {
         {
             eprintln!("still: could not load the bundled fonts: {err}");
         }
+        family::bind_keys(cx);
         viewer::bind_keys(cx);
         platform::init(cx);
         cx.on_action(|_: &viewer::Quit, cx| cx.quit());

@@ -22,7 +22,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Leaving an edited image or closing the window without saving asks first |
 | Undo and redo | Every rotate, flip and crop, back to the original and forward again |
 | Shortcuts | Press `?` in the app for the full list |
-| Look | Dark or light, the accent, the window's material, the corners, and the controls as floating islands or one bar (`Ctrl ,`), for Still, Reel and Leaf together or just this one. One [theme file](docs/DESIGN.md#the-theme-file) holds it all, with any color, font and text size |
+| Look | Dark or light, the accent, the fonts, the corners, and the controls as floating islands or one bar (`Ctrl ,`), for Still, Reel and Leaf together or just this one. One [theme file](docs/DESIGN.md#the-theme-file) holds it all, with any color and text size |
 | Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
 
 <p align="center">

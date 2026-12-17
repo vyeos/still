@@ -11,11 +11,13 @@ anyhow = "1"
 flume = { version = "0.11", default-features = false, features = ["async"] }
 gpui = "0.2.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "rayon"] }
-# Gives the window its material; see src/family/look.rs.
+# Matches the window's frame to the theme (src/family/look.rs).
 raw-window-handle = "0.6"
 rayon = "1"
 # Checks downloaded updates against the release's SHA256SUMS (src/family/update.rs).
 sha2 = "0.10"
+# The text box (src/family/input.rs).
+unicode-segmentation = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

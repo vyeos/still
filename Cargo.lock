@@ -5030,6 +5030,7 @@ dependencies = [
  "rayon",
  "resvg",
  "sha2 0.10.9",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -47,7 +47,7 @@ impl Viewer {
         let dock = if theme::islands() && !fullscreen { self.render_dock(window, cx) } else { None };
         // Messages keep clear of the full-screen title bar.
         let osd_top = if fullscreen && !theme::islands() { TITLEBAR_H } else { 0. };
-        // Nothing to show: the window's own material.
+        // Nothing to show: the window's own background.
         let blank = matches!(self.status, Status::Idle | Status::Error(_));
 
         div()
