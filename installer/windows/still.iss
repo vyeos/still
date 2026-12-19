@@ -1,7 +1,7 @@
 ; Inno Setup script for Still's Windows installer (still-windows-x64-setup.exe).
 ; The release workflow compiles it with Inno Setup 6:
 ;
-;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=<folder with still.exe>
+;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=<folder with still.exe, JetBrainsMono-LICENSE>
 ;            /DIconFile=<still.ico> /DOutputDir=<folder> still.iss
 ;
 ; It installs for the current user by default (no admin rights), into
@@ -56,6 +56,7 @@ Name: desktopicon; Description: "Create a &desktop shortcut"; GroupDescription: 
 
 [Files]
 Source: "{#SourceDir}\still.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\JetBrainsMono-LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Still was called Glint before 0.2.0. The same AppId makes this an upgrade of
 ; a Glint install, in its folder; clear what only the old name used.

@@ -44,6 +44,7 @@ jobs:
         run: |
           New-Item -ItemType Directory dist\still | Out-Null
           Copy-Item target\release\still.exe dist\still\
+          Copy-Item assets\fonts\LICENSE-JETBRAINS-MONO.txt dist\still\JetBrainsMono-LICENSE
           Compress-Archive -Path dist\still\* -DestinationPath dist\still-windows-x64.zip
 
       - name: Installer
@@ -113,6 +114,8 @@ jobs:
           nfpm package -f installer/linux/nfpm.yaml -p deb -t dist/still-linux-x64.deb
           nfpm package -f installer/linux/nfpm.yaml -p rpm -t dist/still-linux-x64.rpm
           install -m755 target/release/still dist/still/still
+          install -m644 assets/fonts/LICENSE-JETBRAINS-MONO.txt dist/still/JetBrainsMono-LICENSE
+          install -m644 assets/fonts/LICENSE-BARLOW.txt dist/still/Barlow-LICENSE
           install -m644 assets/linux/still.desktop dist/still/still.desktop
           install -m644 assets/brand/logo.svg dist/still/still.svg
           tar -czf dist/still-linux-x64.tar.gz -C dist still

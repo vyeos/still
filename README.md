@@ -107,8 +107,8 @@ keeps it fast, and [RELEASE.md](docs/RELEASE.md) how releases are built. Still s
 with [Reel](https://github.com/vyeos/reel), the video player, and
 [Leaf](https://github.com/vyeos/leaf), the PDF reader.
 
-Still is MIT licensed, and its icons are its own. On Windows it uses the
-system's fonts; on macOS and Linux it bundles
-[Barlow Semi Condensed](https://github.com/jpt/barlow) and
-[Azeret Mono](https://github.com/displaay/azeret), both under the SIL Open Font
+Still is MIT licensed, and its icons are its own. It bundles
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) and, on macOS and
+Linux, [Barlow Semi Condensed](https://github.com/jpt/barlow) (on Windows it uses
+the system's Segoe UI Variable), both under the SIL Open Font
 License (see `assets/fonts`).
