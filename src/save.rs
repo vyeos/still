@@ -232,7 +232,8 @@ fn put_with(
     Ok(Stamp::of(path).context("The file was saved, but can't be read back.")?)
 }
 
-fn check(path: &Path, replace: Replace) -> Result<(), Refused> {
+/// Whether the file is still the one that is to be replaced.
+pub fn check(path: &Path, replace: Replace) -> Result<(), Refused> {
     match (replace.expected, Stamp::of(path)) {
         (Some(expected), Ok(now)) if now != expected => Err(Refused::Changed),
         _ => Ok(()),

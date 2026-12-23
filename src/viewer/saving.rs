@@ -228,6 +228,10 @@ impl Viewer {
             let (path, source, edits) = (write.path.clone(), write.source.clone(), write.edits.clone());
             let (frame, format, replace, bytes) = (write.frame, write.format, write.replace, write.bytes.clone());
             async move {
+                // Better known before the work than after.
+                if let Err(changed) = save::check(&path, replace) {
+                    return (bytes, Err(changed));
+                }
                 let bytes = match bytes {
                     Some(bytes) => bytes,
                     None => match save::encode(&source, &edits, frame, format) {
