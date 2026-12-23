@@ -58,6 +58,7 @@ keys in Still, Reel and Leaf.
 | `Ctrl C` | Copy the image |
 | `Ctrl P` | Print |
 | `Delete` | Move to the Recycle Bin or Trash (⌘ Backspace on macOS too) |
+| Right click | The menu for this image |
 | `F` / `F11` | Full screen (`Esc` leaves it) |
 | `?` | All shortcuts |
 | `Ctrl ,` | Settings |
@@ -104,9 +105,9 @@ HEIC is patented, so Still uses the decoder your system has:
 - **macOS** has one.
 - **Windows**: install *HEIF Image Extensions* and *HEVC Video Extensions* from
   the Microsoft Store.
-- **Linux**: install libheif with its HEVC plugin: `libheif1` and
-  `libheif-plugin-libde265` on Ubuntu and Debian, `libheif-freeworld` from RPM
-  Fusion on Fedora.
+- **Linux**: libheif and its HEVC plugin, which come along with Still where the
+  system offers them. Otherwise install `libheif1` and `libheif-plugin-libde265`
+  on Ubuntu and Debian, `libheif-freeworld` from RPM Fusion on Fedora.
 
 Still says so when one is missing. AVIF needs nothing.
 

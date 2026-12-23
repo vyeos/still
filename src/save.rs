@@ -24,7 +24,8 @@ use image::{DynamicImage, ImageEncoder};
 use crate::color::{self, ToSrgb};
 use crate::document::{self, Edit, Move, Pose};
 use crate::source::{Format, Source, Stamp};
-use crate::{animation, exif, jpeg_turn, trash};
+use crate::trash::{self, Trashed};
+use crate::{animation, exif, jpeg_turn};
 
 const JPEG_QUALITY: u8 = 100;
 /// 1 to 30: how roughly GIF's 256 colors are picked. At 10 it takes a fifth of
@@ -187,14 +188,14 @@ pub struct Replace {
 ///
 /// Whatever fails, one of the two files is there whole.
 pub fn put(path: &Path, bytes: &[u8], replace: Replace) -> Result<Stamp, Refused> {
-    put_with(path, bytes, replace, |path| trash::delete(path).map(|_| ()))
+    put_with(path, bytes, replace, |path| trash::delete(path).map(Some))
 }
 
 fn put_with(
     path: &Path,
     bytes: &[u8],
     replace: Replace,
-    discard: impl Fn(&Path) -> Result<()>,
+    discard: impl Fn(&Path) -> Result<Option<Trashed>>,
 ) -> Result<Stamp, Refused> {
     // A link stays one: the file it leads to is replaced.
     let path: Cow<Path> = match fs::symlink_metadata(path) {
@@ -220,10 +221,11 @@ fn put_with(
     let temp = Temp::write(path, bytes, old.as_ref())?;
     // Writing took a while: look again before anything is touched.
     check(path, replace)?;
-    if old.is_some() && !replace.for_good {
-        discard(path).map_err(|err| Refused::NoTrash(err.to_string()))?;
-    }
-    temp.rename(path)?;
+    let trashed = match old {
+        Some(_) if !replace.for_good => discard(path).map_err(|err| Refused::NoTrash(err.to_string()))?,
+        _ => None,
+    };
+    temp.rename(path, || trashed.is_some_and(|trashed| trashed.restore().is_ok()))?;
     // The new name reaches the disk too. Not every system or drive can do this.
     #[cfg(unix)]
     if let Some(folder) = path.parent() {
@@ -302,8 +304,13 @@ impl Temp {
         Ok(())
     }
 
-    fn rename(mut self, target: &Path) -> Result<()> {
+    /// Puts the file in place of the target. If that fails, `undo` puts back what
+    /// was there.
+    fn rename(mut self, target: &Path, undo: impl FnOnce() -> bool) -> Result<()> {
         if let Err(err) = fs::rename(&self.path, target) {
+            if undo() {
+                bail!("Can't replace the file: {}.", plain(&err));
+            }
             // With the old file gone, this is the only copy here.
             self.done = !target.exists();
             let kept =
@@ -346,13 +353,36 @@ pub mod tests {
         names
     }
 
-    fn gone(path: &Path) -> Result<()> {
+    fn gone(path: &Path) -> Result<Option<Trashed>> {
         fs::remove_file(path)?;
-        Ok(())
+        Ok(None)
     }
 
-    fn no_trash(_: &Path) -> Result<()> {
+    fn no_trash(_: &Path) -> Result<Option<Trashed>> {
         bail!("This drive has no trash.")
+    }
+
+    #[test]
+    fn what_was_there_comes_back_if_the_new_file_cant_take_its_place() {
+        let dir = folder("back");
+        let (new, target) = (dir.join("new.png"), dir.join("a.png"));
+        // Nothing can take the place of a folder with something in it.
+        fs::create_dir_all(target.join("x")).unwrap();
+        for undone in [true, false] {
+            let temp = Temp::write(&new, b"new", None).unwrap();
+            let kept = temp.path.clone();
+            let elsewhere = if undone { target.clone() } else { dir.join("none/a.png") };
+            let mut asked = false;
+            let err = temp.rename(&elsewhere, || {
+                asked = true;
+                undone
+            });
+            assert!(asked);
+            // The only copy is kept, and the message says where.
+            assert_eq!(kept.exists(), !undone);
+            assert_eq!(err.unwrap_err().to_string().contains(&*kept.to_string_lossy()), !undone);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     const RIGHT: &[Edit] = &[Edit::Turn(Turn::Right)];

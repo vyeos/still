@@ -265,7 +265,8 @@ How the file is replaced (`save::put`):
 4. The first time, the original goes to the Recycle Bin or Trash. Where there
    is none (some network drives), Still asks. After that the file is Still's
    own, and is replaced without another copy.
-5. The new file is renamed into place.
+5. The new file is renamed into place. If that fails, the original comes back
+   from the trash.
 
 What Still would flatten it doesn't save over: an animation, a TIFF with
 several pages and an icon with several sizes go to Save as, and the dialog says
@@ -300,7 +301,8 @@ module.
 - **Print** uses the system's dialog: the print dialog and GDI on Windows,
   `NSPrintOperation` on macOS, the desktop's print portal on Linux with a PDF of
   the page. Without a portal, the printers CUPS knows are offered in a dialog of
-  Still's. The page is the same everywhere: the image as large as it fits, the
+  Still's. `tests/print_macos.rs` prints to a file on macOS, where printing needs
+  the main thread. The page is the same everywhere: the image as large as it fits, the
   paper turned to match.
 - **Delete** moves the file to the Recycle Bin or Trash, steps on, and `Ctrl Z`
   with no edits to undo brings it back. If there is no trash, Still asks
