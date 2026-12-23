@@ -11,6 +11,9 @@ use crate::animation::{self, Frame};
 use crate::document::{Edit, Picture};
 use crate::source::{Parts, Source};
 
+/// Later than this, an animation goes on from now.
+const LATE: Duration = Duration::from_millis(50);
+
 pub struct Playing {
     frames: flume::Receiver<Frame>,
     pub paused: bool,
@@ -106,8 +109,11 @@ impl Viewer {
             return;
         }
         playing.index = frame.index;
-        // Late frames don't make the ones after them hurry.
-        (playing.since, playing.shown_for) = (Instant::now(), frame.shown_for);
+        // On time from when it was due, not from now: waiting for the screen would
+        // add up. A frame that is really late doesn't make the ones after it hurry.
+        let (now, due) = (Instant::now(), playing.since + playing.shown_for);
+        playing.since = if now.duration_since(due) < LATE { due } else { now };
+        playing.shown_for = frame.shown_for;
         // The whole picture is this frame now, with the edits made so far.
         // One made just now is caught up with as ever.
         let behind = doc.history != edits;
