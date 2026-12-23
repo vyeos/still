@@ -15,11 +15,12 @@ use crate::viewer::keys::OPEN_KEYS;
 use crate::viewer::zoom::layout;
 use crate::viewer::{Drag, Status, Viewer};
 
-const FORMATS: &str = "PNG  JPEG  GIF  WEBP  BMP  TIFF  ICO";
+const FORMATS: &str = "PNG  JPEG  HEIC  AVIF  WEBP  GIF  TIFF  BMP  ICO";
 
 impl Viewer {
     pub(crate) fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (stage, dock_cell) = (self.stage.clone(), self.dock.clone());
+        let tiles = self.tiles.clone();
         let watch = self.watch_bounds(&self.stage, cx);
         let picture = self.doc.as_ref().map(|d| d.picture.clone());
         let view = self.view();
@@ -53,7 +54,7 @@ impl Viewer {
         div()
             .id("stage")
             // Not under a dialog: Enter there doesn't mean Apply.
-            .when(crop.is_some() && self.leaving.is_none() && !self.settings_open, |d| d.key_context("Crop"))
+            .when(crop.is_some() && self.question.is_none() && !self.settings_open, |d| d.key_context("Crop"))
             // Focus lives on the stage, not the window root: GPUI marks mouse-downs inside a
             // focusable element as handled, which on Windows would swallow the title bar's
             // non-client press and stop the OS from dragging the window.
@@ -72,9 +73,13 @@ impl Viewer {
                 MouseButton::Middle,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| this.middle_down(event, window, cx)),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| this.right_down(event, window, cx)),
+            )
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| this.scrolled(event, window, cx)))
             // The image is painted straight into its rect, from the display texture closest
-            // to its on-screen size, once the stage and the dock have their places.
+            // to its on-screen size (see `tiles`), once the stage and the dock have their places.
             .child(watch)
             .child(
                 canvas(
@@ -84,8 +89,9 @@ impl Viewer {
                         let scale = window.scale_factor();
                         let area = clear.area(stage.get(), dock_cell.get());
                         let at = layout(area, picture.size(), view, scale);
-                        let level = picture.level_for(f32::from(at.rect.size.width) * scale).clone();
-                        let _ = window.paint_image(at.rect, Corners::default(), level, 0, false);
+                        if tiles.borrow_mut().paint(&picture, at.rect, stage.get(), view.gliding, window) {
+                            window.request_animation_frame();
+                        }
                         if let Some(crop) = crop {
                             let (w, h) = picture.size();
                             paint_crop(window, at.rect, crop_to_screen(crop.rect, at.rect, (w as f32, h as f32)));
@@ -116,8 +122,8 @@ impl Viewer {
                     .border_2()
                     .border_color(gpui::transparent_black())
                     .drag_over::<ExternalPaths>(|style, _, _, _| {
-                        style.border_color(theme::accent()).bg(theme::accent_subtle())
-                    }),
+                    style.border_color(theme::accent()).bg(theme::accent_subtle())
+                }),
             )
     }
 

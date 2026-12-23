@@ -146,7 +146,8 @@ impl Viewer {
     }
 
     fn edit_group(&self, cx: &mut Context<Self>) -> Div {
-        let edited = self.doc.as_ref().is_some_and(|d| d.edited());
+        let edited = self.unsaved();
+        let undoable = !self.deleted.is_empty() || self.doc.as_ref().is_some_and(|d| !d.history.is_empty());
         let redoable = self.doc.as_ref().is_some_and(|d| !d.undone.is_empty());
         group()
             .child(
@@ -175,7 +176,7 @@ impl Viewer {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_crop(cx))),
             )
             .child(
-                icon_button("undo", "undo", false, edited)
+                icon_button("undo", "undo", false, undoable)
                     .tooltip(tip("Undo", Some(UNDO_KEYS)))
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
             )
@@ -227,7 +228,19 @@ impl Viewer {
                     .tooltip(tip("Fit to window", Some(FIT_KEYS)))
                     .on_click(cx.listener(|this, _, window, cx| this.zoom_to(None, None, window, cx))),
             )
+            .children(self.play_button(cx))
             .child(self.fullscreen_button(cx))
+    }
+
+    /// For an animation.
+    fn play_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let running = self.doc.as_ref()?.playing.as_ref()?.running();
+        let (icon, what) = if running { ("pause", "Pause") } else { ("play", "Play") };
+        Some(
+            icon_button("play", icon, false, true)
+                .tooltip(tip(what, Some("Space")))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_playing(cx))),
+        )
     }
 
     fn fullscreen_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -300,9 +313,7 @@ impl Viewer {
                 // Clicking anywhere else applies what was typed.
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit_zoom_entry(window, cx)))
                 .child(
-                    div()
-                        .when(entry.fresh, |d| d.bg(theme::accent_subtle()).rounded(r(3.)))
-                        .child(entry.text.clone()),
+                    div().when(entry.fresh, |d| d.bg(theme::accent_subtle()).rounded(r(3.))).child(entry.text.clone()),
                 )
                 .when(!entry.fresh, |d| d.child(div().w(px(1.)).h(fs(14.)).bg(theme::accent())))
                 .child(div().text_color(theme::text_faint()).child("%")),

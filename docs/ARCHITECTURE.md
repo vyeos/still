@@ -13,10 +13,10 @@ and shipping are in [RELEASE.md](RELEASE.md).
 
 |                     | Still (images)                          | Leaf (PDFs)                                   | Reel (video)                                    |
 |---------------------|-----------------------------------------|------------------------------------------------|--------------------------------------------------|
-| Decoder             | `image` crate, pure Rust                | PDFium (a C++ library loaded at run time)      | The OS: Media Foundation, AVFoundation, GStreamer |
+| Decoder             | Rust crates; the system's for HEIC      | PDFium (a C++ library loaded at run time)      | The OS: Media Foundation, AVFoundation, GStreamer |
 | Where decoding runs | GPUI's background executor, plus rayon  | One dedicated worker thread (PDFium isn't thread-safe) | The backend's own thread (main thread on macOS) |
-| What is decoded     | The whole image, once                   | One page at one zoom, on demand                | A stream of frames, continuously                 |
-| What reaches GPUI   | A chain of BGRA textures, halving in size | One BGRA image per page per zoom level        | The newest frame, already scaled and turned      |
+| What is decoded     | Enough for the window, then the whole image | One page at one zoom, on demand                | A stream of frames, continuously                 |
+| What reaches GPUI   | A chain of BGRA textures, halving in size; tiles of very large ones | One BGRA image per page per zoom level        | The newest frame, already scaled and turned      |
 | UI library          | Plain GPUI, the shared widgets          | Plain GPUI, the shared widgets                 | Plain GPUI, the shared widgets                   |
 | Code layout         | `viewer/` by concern, `ui/` by region   | `viewer/` by concern, `ui/` by region          | One `player.rs`                                  |
 
@@ -25,13 +25,29 @@ and shipping are in [RELEASE.md](RELEASE.md).
 ```text
 src/
   main.rs         window, fonts, "Open with" events
-  document.rs     decoding, display textures, edits, saving. No UI: all of it can run off the UI thread
+  source.rs       opening a file: what it is, its pixels at a wanted size, what to keep of it for a save
+  document.rs     display textures, turns and crops, folder listing. No UI: all of it can run off the UI thread
+  save.rs         writing a file and putting it in place of another
+  exif.rs         camera details, carried over to the saved file
+  color.rs        color profiles: to sRGB for the screen
+  jpeg_turn.rs    turning a JPEG without decoding it
+  heif.rs         what a HEIC or AVIF file says about its picture
+  avif.rs         AVIF, decoded in Rust
+  heic.rs         HEIC, decoded by the system, one function per system
+  animation.rs    the frames of a GIF, WebP or APNG, one after the other
+  clipboard.rs    copy and paste
+  trash.rs        the Recycle Bin or Trash, and back from it
+  print/          printing, one file per system
   crop.rs         crop rectangle geometry (handles, aspect ratios), pure and tested
   viewer/         state and behaviour, each file adding methods to `Viewer`
-    mod.rs          the state: `Viewer`, `Doc`, `Step`, `Status`, `Drag`
+    mod.rs          the state: `Viewer`, `Doc`, `Status`, `Drag`
     keys.rs         actions, key bindings, the shortcut list
     files.rs        opening, folder listing, decoding ahead
-    edits.rs        the edit queue, undo and redo, save and save as, the unsaved-edits dialog
+    edits.rs        rotate, flip, crop, undo and redo, and the picture following them
+    saving.rs       save and save as, asking before edits are left
+    ask.rs          the questions Still asks
+    share.rs        copy, paste, print, delete
+    playing.rs      animations
     crop_mode.rs    crop mode and screen/image coordinate conversion
     zoom.rs         layout, zooming smoothly around a point
     pointer.rs      clicks, drags, the wheel
@@ -40,8 +56,9 @@ src/
     mod.rs          `Render for Viewer`, per-frame bookkeeping
     titlebar.rs     the file's name and info, Open, Shortcuts, Settings
     stage.rs        the image, crop overlay, empty / loading / error states
+    tiles.rs        painting the image from its textures, in tiles when it is very large
     dock.rs         the controls along the bottom, full-screen overlay
-    dialog.rs       the unsaved-edits dialog
+    dialog.rs       the questions
   family/         shared with Reel and Leaf: the look, the widgets, Settings, updates
   theme.rs        the shared look, plus the crop overlay's colors
   platform.rs     app id, macOS menu and Dock icon, file URLs
@@ -50,7 +67,7 @@ src/
 
 The split follows Leaf: behaviour in `viewer/`, drawing in `ui/`, and the
 decoder behind a module with no UI in it (Leaf's `pdf/`, Still's
-`document.rs`). Reel still has its whole view in one 1,700-line file, which is
+`source.rs` and `document.rs`). Reel still has its whole view in one 1,700-line file, which is
 where Still was before the split.
 
 To add a feature, put its state on `Viewer` in `viewer/mod.rs`, its behaviour
@@ -63,35 +80,50 @@ read them; only `viewer/` changes them.
 1. **Folder listing.** When a file from a new folder opens, the folder is
    listed on the background executor (`list_folder`). Until it lands, the
    folder is just that one file. A big folder no longer holds up the window.
-2. **Decode.** `document::decode` runs on the background executor: format
-   sniffing, decoding with no size limits, then the EXIF orientation applied.
-   The previous image stays on screen meanwhile (a thin loading line shows),
-   so stepping through a folder never flashes empty.
+   Every two seconds the folder's modification time is looked at, and the
+   list made again if it changed, so new and deleted files are noticed.
+2. **Decode.** `source::open` runs in the background, for the file Still was
+   started with on a thread that starts before the window does. It finds out
+   what the file is from its first bytes, decodes it, brings its colors to
+   sRGB if it has a color profile, and turns it the way its EXIF orientation
+   says. The previous image stays on screen meanwhile (a thin loading line
+   shows), so stepping through a folder never flashes empty.
+   - A **JPEG** is decoded by zune-jpeg, which can work out a picture at 1/8
+     to 1/2 of its size directly. That is what is shown first when it fills
+     the window. The rest follows after 400 ms on the image
+     (`Viewer::need_whole`), or when zooming in or cropping asks for it.
+     Above half size that would take longer than decoding all of it.
+   - **AVIF** is decoded in Rust by rav1d. **HEIC** needs a decoder the system
+     has, because its codec is patented: WIC on Windows, ImageIO on macOS,
+     libheif on Linux, loaded only when a HEIC file is opened. If it is
+     missing, the error names what to install.
+   - Everything else is the `image` crate.
+
+   At most two decodes run at once (`files::DECODES`): the one waited for,
+   and one for a file that was passed since. Decoding can't be stopped half
+   way, so with the arrow key held only the newest request waits its turn.
 3. **Display textures.** `build_levels` turns the image into a chain of
-   textures, from full size (capped at 8,192 px a side, half GPUI's atlas
-   limit) down in halves to about 96 px:
+   textures, from full size down in halves to about 96 px:
    - 8-bit RGB, RGBA, gray and gray+alpha go straight to BGRA, the order
      GPUI uploads, in one pass split across cores by rows. 16-bit and float
      images are narrowed by `image` first.
    - Each half is the alpha-weighted mean of a 2×2 block, again split by rows.
      Images with no alpha channel take a fast path that skips the weighting
      (identical result when every alpha is 255).
-   - An image more than twice the cap is halved until it isn't, so the one
-     filtered resize down to the cap never sees more than 16k pixels a side.
 
    GPUI keeps every texture's pixels in memory as well as in the GPU atlas,
-   so a `Picture` doesn't keep the decoded image beside them when it doesn't
-   have to. For 8-bit gray, RGB and RGBA up to the cap (nearly every photo)
-   the full-size texture holds exactly the image's pixels, and
-   `Picture::image` reads them back into the image's own layout, in one
-   parallel pass, when an edit or a save needs them. Only 16-bit and float
-   images and images past the cap keep the decoded image too. That saves 3
-   to 4 bytes a pixel for every picture held; a test checks the read-back is
-   exact for every layout.
+   so a `Picture` is only its textures, not a decoded image beside them.
+   `Picture::image` reads the full-size one back when something needs plain
+   pixels. A save doesn't: it goes back to the file (see [Edits](#edits)), so
+   16-bit images keep their depth.
 4. **Paint.** The stage is a single `canvas`. It paints the image straight
    into its rectangle from the smallest texture still at least as wide as the
    image is on screen (`Picture::level_for`). A zoomed-out 50 MP photo samples
-   a texture near screen size instead of skipping most of a huge one.
+   a texture near screen size instead of skipping most of a huge one. A texture
+   over 4,096 px a side isn't handed over whole, which would hold the window up
+   for a tenth of a second or more: only the 1,000 px tiles in view are, two a
+   frame, over the largest texture that may go up whole (`ui/tiles.rs`, which
+   also says why the tiles don't show).
 5. **Free.** A texture that is replaced goes on `retired` and is dropped from
    GPU memory at the start of the next render, once it is out of the scene.
 
@@ -118,31 +150,30 @@ Left and Right should feel instant, so Still decodes ahead
 (`viewer/files.rs`):
 
 - Once an image is shown, its neighbours are decoded in the background: the
-  next one in the direction of travel first, then the one behind. One decode
-  runs at a time (each briefly holds the whole image and its full-size
-  texture), and the image being opened, or its full decode, goes first.
+  next one in the direction of travel first, then the one behind, one at a
+  time and only when nothing else is being decoded.
 - A neighbour is kept at screen size (`Picture::trimmed`): only the
   textures that showing it fitted in the window needs, about 15 MB on a
   2560×1440 screen however large the photo, instead of about 200 MB for a
   24 MP one. The window's size in device pixels is noted each frame
-  (`Viewer::screen`).
+  (`Viewer::screen`). The file's bytes aren't kept either, only what was
+  learned from them.
 - Stepping onto a neighbour that is ready shows it immediately, with no
-  decode, from those textures. `Viewer::upgrade` then decodes it in full in
-  the background for zooming in, edits and saving: zooming in meanwhile
-  shows the largest texture it has, scaled, and rotations, crops and Save as
-  wait the moment it takes. Stepping onto one still decoding takes over that
-  decode (`Viewer::awaiting`) and shows it in full.
+  decode, from those textures; like any image shown at screen size it is
+  decoded in full once it is looked at for a moment. Stepping onto one still
+  decoding takes over that decode (`Viewer::awaiting`).
 - The image being left is kept as a neighbour if it is unedited and still
   matches its file. Once it is off screen it is cut down to screen size, the
   textures it keeps still uploaded, so stepping back costs nothing.
-- Anything that stops being a neighbour is dropped. Dropping the decode task
-  cancels it, and its textures are freed. Memory stays bounded at two
-  screen-sized images besides the one on screen.
+- Anything that stops being a neighbour is dropped and its textures freed. A
+  decode that hasn't started by then doesn't; one that has runs to its end,
+  and its result is let go. Memory stays bounded at two screen-sized images
+  besides the one on screen.
 - Images over 36 MP aren't decoded ahead (decoding one briefly costs about
-  9 bytes a pixel); they load when opened, as before.
-- A decoded copy is only used if the file's modification time still matches.
-  After a save through a lossy format the shown pixels differ from the file,
-  so that copy is never kept.
+  9 bytes a pixel), except JPEGs, which are decoded small.
+- A decoded copy is only used if the file's size and modification time
+  still match.
+- A file that is gone by the time its turn comes is stepped over.
 
 Leaf's equivalent is the buffer of two pages either side of the visible ones
 and the thumbnails for the visible part of the sidebar. Reel has no
@@ -184,48 +215,96 @@ area is the whole stage.
 
 ## Edits
 
-Rotate, flip, crop, undo and redo run one at a time on the background executor, each
-starting from the result of the one before (`viewer/edits.rs`). A generation
-counter (`load_gen`) drops results that land after another file was opened,
-the same idea as Leaf's `render_generation`.
+An edit is made the moment it is asked for: it is added to `Doc::history`,
+and from then on the image counts as edited, can be saved, and asks before it
+is left. The picture follows in the background (`Viewer::catch_up` in
+`viewer/edits.rs`), one step at a time, always toward the newest history; ten
+quick presses of `R` are one or two steps, not ten. `load_gen` drops results
+that land after another file was opened, the same idea as Leaf's
+`render_generation`.
 
-- **Rotate and flip** (`document::Turn`) move the pixels of the existing
-  textures (and of the decoded image, for a picture that keeps one), by
-  output rows across cores. No pixel changes, so this gives the same pixels as rebuilding the textures from the
-  turned image, for a fraction of the work.
-- **Crop** reads the pixels back (`Picture::image`) and builds new textures
-  from the cropped image. It is smaller than the original, so this is the
-  cheaper side of the chain anyway.
-- **Undo** takes the cheapest route: a turn or flip is undone by turning back; a
-  crop by building textures again for the image kept from before it, a few
-  tens of milliseconds. The two most recent crops keep that image (the
-  pixels only, 3 to 4 bytes a pixel for most photos). Older ones fall back
-  to replaying the remaining edits on the original image, which is kept
-  from the first edit on (`Doc::original`; until then the picture on screen
-  is the original).
-- **Redo** applies the undone edit again, exactly like the first time. Only
-  the edits are kept (`Doc::undone`), no pixels. A new edit or a save clears
-  them.
+`Doc::route` picks the cheapest way to the picture with all the edits:
 
-The file on disk changes only when you save. Save (`Ctrl S`) writes the edits
-over the open file; Save as (`Ctrl Shift S`) asks for a new name. Either way
-`document::save` writes a temporary file next to the target and renames it
-into place, so a failed save never leaves a half-written image. JPEGs are
-written at quality 100, where every quantization step is 1 and color isn't
-subsampled, so saving over a JPEG again and again barely changes it (the
-files come out larger than at the usual 90 or so). After a save the written
-file is the original and the history starts again. A file whose extension
-Still can't write falls back to Save as.
+- **Only turns away** from a picture that is there: any number of rotations
+  and flips are one of eight ways to lay the image out (`Pose`), so its
+  textures' pixels are moved once, in blocks, by rows across cores. The
+  texture that fills the window is turned first, in about a millisecond, and
+  shown; the large ones follow.
+- **A crop on top** of one that is there is cut from it, and its textures
+  built again.
+- **Undoing a crop** goes back to the whole picture from before it. Two of
+  those are kept, up to 512 MB.
+- Anything else starts from the file.
+
+**Saving** writes the file's own pixels with the edits made to them
+(`save::encode`), not the textures on screen, so it doesn't wait for those,
+and undo and redo go on working after a save: `Doc::saved` is what the file
+holds, `Doc::history` what the image should be, and they are compared to tell
+whether there is something to save. A save takes the history as it is at that
+moment; edits made while it runs are simply not in `saved` yet.
+
+What goes into the file besides the picture: the camera details (with the
+orientation reset, since the pixels are upright now, the size updated, and the
+small preview dropped, since it shows the old picture), and the color profile
+with the colors as they were. A JPEG that is only turned isn't decoded at all
+when its size allows: `jpeg_turn.rs` moves its 8×8 blocks and turns each one,
+which loses nothing. Otherwise JPEGs are written at quality 100, where every
+quantization step is 1 and color isn't subsampled, so saving over a JPEG again
+and again barely changes it (the files come out larger than at the usual 90
+or so).
+
+How the file is replaced (`save::put`):
+
+1. The new file is written next to the target under a temporary name, flushed
+   and synced, and every error on the way counts. A full disk leaves the
+   target as it was.
+2. A link is followed, so the file it points to is replaced and not the link.
+   The permissions are carried over. A read-only file is refused.
+3. If the target isn't the file that was opened any more (size or time
+   differ), Still asks first.
+4. The first time, the original goes to the Recycle Bin or Trash. Where there
+   is none (some network drives), Still asks. After that the file is Still's
+   own, and is replaced without another copy.
+5. The new file is renamed into place.
+
+What Still would flatten it doesn't save over: an animation, a TIFF with
+several pages and an icon with several sizes go to Save as, and the dialog says
+why. So do HEIC and AVIF, which Still can't write.
 
 Leaving an image with unsaved edits asks first, in Still's own dialog
-(`ui/dialog.rs`, not the system message box): Save / Save as… / Don't save /
-Cancel, with Enter for Save and Esc for Cancel. While it is up the root key
-context is `Dialog` (and `Settings` while that is open), so no viewer shortcut fires underneath it. Every way out
+(`viewer/ask.rs` and `ui/dialog.rs`, not the system message box): Save / Save
+as… / Don't save / Cancel, with Enter for Save and Esc for Cancel. Every other
+question looks the same. While it is up the root key context is `Dialog` (and
+`Settings` while that is open), so no viewer shortcut fires underneath it. Every way out
 goes through `Viewer::leave_then`: open, drop, previous / next, `Ctrl Q`
 (every window is asked, `family::quit`), `Ctrl W`, an update, and the window's close button
 (`on_window_should_close`, or `Quit` where Still draws the button itself).
 Save runs the deferred step only once the file is written; cancelling the
 name picker or a failed save keeps the image open.
+
+## Animations
+
+`animation::play` decodes on a thread of its own into a channel that holds two
+frames, so memory doesn't grow with the length of the animation. The viewer
+takes the next frame only after the last one was painted (`viewer/playing.rs`):
+a paused, covered or minimized window stops the whole chain without anyone
+telling it to. Edits are made to each frame as it comes.
+
+## Clipboard, printing and the trash
+
+Each behaves the same on the three systems; what differs is behind one small
+module.
+
+- **Copy** puts pixels in the clipboard (arboard). **Paste** opens a copied file,
+  or copied pixels as an image without a file: it counts as unsaved.
+- **Print** uses the system's dialog: the print dialog and GDI on Windows,
+  `NSPrintOperation` on macOS, the desktop's print portal on Linux with a PDF of
+  the page. Without a portal, the printers CUPS knows are offered in a dialog of
+  Still's. The page is the same everywhere: the image as large as it fits, the
+  paper turned to match.
+- **Delete** moves the file to the Recycle Bin or Trash, steps on, and `Ctrl Z`
+  with no edits to undo brings it back. If there is no trash, Still asks
+  before deleting for good.
 
 ## Shared code: `src/family`
 
@@ -275,14 +354,14 @@ itself in as `family::AppInfo` (`main.rs`).
   UI thread. Reel's backends deliver it directly; Leaf renders it from
   PDFium; Still converts once while building the levels.
 - **Stale work is dropped, not waited for.** Generation counters (Still's
-  `load_gen`, Leaf's `render_generation`), and tasks cancelled by dropping
-  them.
+  `load_gen`, Leaf's `render_generation`), and a flag a decode looks at before
+  it starts.
 - **Replaced textures are freed explicitly** with `drop_image` on the next
   render, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
 - **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
-- **Memory has a stated bound.** Still: two neighbours at screen size and
-  the images from before the two latest crops. Leaf: 192 MB of rendered
+- **Memory has a stated bound.** Still: two neighbours at screen size, two
+  decodes at once, and 512 MB for the images from before the two latest crops. Leaf: 192 MB of rendered
   pages, 80 thumbnails, character boxes for 8 pages, and little for tabs in
   the background. Reel: a couple of frames; one that never reached the
   screen is freed as soon as it is replaced.
@@ -293,8 +372,6 @@ itself in as `family::AppInfo` (`main.rs`).
 
 ## Where it could go next
 
-- **First paint sooner for very large files.** Show the level nearest the
-  window as soon as it exists, and finish the rest of the chain after.
 - **Remembered state.** Leaf's `settings.rs` (a small text file, debounced
   writes, no extra dependencies) would carry over directly for the last
   folder, window size or JPEG quality.

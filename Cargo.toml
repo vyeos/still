@@ -8,9 +8,16 @@ repository = "https://github.com/vyeos/still"
 
 [dependencies]
 anyhow = "1"
+# Copying and pasting images (src/clipboard.rs): GPUI's clipboard has only text on Linux.
+arboard = { version = "3.6", features = ["wayland-data-control"] }
+# AVIF, decoded in Rust (src/avif.rs). See patches/README.md.
+avif-decode = "3"
+bytemuck = "1"
 flume = { version = "0.11", default-features = false, features = ["async"] }
 gpui = "0.2.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "rayon"] }
+# Color profiles to sRGB (src/color.rs); `image` uses it too.
+moxcms = "0.8"
 # Matches the window's frame to the theme (src/family/look.rs).
 raw-window-handle = "0.6"
 rayon = "1"
@@ -18,17 +25,55 @@ rayon = "1"
 sha2 = "0.10"
 # The text box (src/family/input.rs).
 unicode-segmentation = "1"
+# JPEG at a fraction of its size, and straight into the order the screen takes
+# (src/source.rs). `image` decodes JPEG with it too, but can't do either.
+zune-core = "0.5"
+zune-jpeg = "0.5.17"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# From 5.4.2 on, a file that doesn't fit in the Recycle Bin stays instead of being
+# deleted. macOS is called directly, to know where the file went.
+trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
+
+[target.'cfg(windows)'.dependencies]
+# HEIC through WIC (src/heic.rs) and printing (src/print/windows.rs).
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_UI_Controls_Dialogs",
+] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
+# Printing through the desktop's portal (src/print/linux.rs).
+ashpd = { version = "0.12", default-features = false, features = ["async-std"] }
+# Finds libheif when a HEIC photo is opened (src/heic.rs).
+libloading = "0.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSString", "NSURL", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSCell", "NSControl", "NSGraphics", "NSImage", "NSImageCell", "NSImageView", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation"] }
+# HEIC through ImageIO (src/heic.rs).
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "objc2-core-graphics"] }
 
 [build-dependencies]
 # Rasterise the logo SVGs into the app icon (see build.rs).
 embed-resource = "3"
 ico = "0.6"
 resvg = "0.45"
+
+[dev-dependencies]
+# Makes files of several pages for the tests.
+tiff = "0.11"
+
+[[test]]
+name = "print_macos"
+harness = false
 
 [profile.release]
 opt-level = 3
@@ -42,4 +87,5 @@ opt-level = 2
 
 # See patches/README.md.
 [patch.crates-io]
+avif-decode = { path = "patches/avif-decode" }
 xattr = { path = "patches/xattr" }
