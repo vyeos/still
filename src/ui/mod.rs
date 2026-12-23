@@ -29,7 +29,7 @@ use crate::theme;
 use crate::viewer::zoom::EntryKey;
 use crate::viewer::{LeaveAnswer, Viewer};
 use crate::viewer::keys::{
-    ApplyCrop, CycleAspect, Escape, FlipH, FlipV, Next, Open, Prev, Quit, Redo, RotateCcw, RotateCw, Save, SaveAs,
+    ApplyCrop, CloseWindow, CycleAspect, Escape, FlipH, FlipV, Next, Open, Prev, Redo, RotateCcw, RotateCw, Save, SaveAs,
     SwapAspect, ToggleCrop, ToggleFullscreen, ToggleSettings, ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 
@@ -46,16 +46,18 @@ impl Render for Viewer {
         let typing = self.zoom_entry.is_some();
         let searching = self.settings_open && self.settings.read(cx).typing();
 
-        kit::window_root("viewer", window)
+        kit::window_root("viewer", &self.focus_handle, window)
             // While the unsaved-edits dialog is up or a zoom level is typed, the viewer's
             // shortcuts (1, 0, -, R…) are off: GPUI matches bindings before key listeners see the key.
-            // The same while the search in Settings has the letters.
+            // The same while Settings is open, but for the few keys that are its own.
             .key_context(if leaving.is_some() {
                 "Dialog"
             } else if typing {
                 "ZoomEntry"
             } else if searching {
                 "Searching"
+            } else if self.settings_open {
+                "Settings"
             } else {
                 "Viewer"
             })
@@ -113,8 +115,9 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShortcuts, _, cx| this.toggle_settings(Page::Shortcuts, cx)))
             .on_action(cx.listener(|this, _: &ToggleSettings, _, cx| this.toggle_settings(Page::Look, cx)))
-            // Handled here rather than app-wide so unsaved edits are asked about first.
-            .on_action(cx.listener(|this, _: &Quit, window, cx| this.leave_then(window, cx, |_, _, cx| cx.quit())))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                this.leave_then(window, cx, |_, window, _| window.remove_window())
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 if let Some(path) = paths.paths().first() {
                     this.open_checked(path.clone(), window, cx);

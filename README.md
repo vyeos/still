@@ -20,9 +20,10 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape |
 | Details | Click the file's name for its path, dimensions, format and size; the crop size shows while cropping |
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Leaving an edited image or closing the window without saving asks first |
+| Windows | Opening an image while Still runs shows it at once in a window of the running Still |
 | Undo and redo | Every rotate, flip and crop, back to the original and forward again |
 | Shortcuts | Press `?` in the app for the full list |
-| Look | Dark or light, the accent, the fonts, the corners, and the controls as floating islands or one bar (`Ctrl ,`), for Still, Reel and Leaf together or just this one. One [theme file](docs/DESIGN.md#the-theme-file) holds it all, with any color and text size |
+| Look | Dark or light, the accent, the fonts, the text size, the corners, and the controls as floating islands or one bar (`Ctrl ,`), for Still, Reel and Leaf together or just this one. One [theme file](docs/DESIGN.md#the-theme-file) holds it all, with any other color |
 | Updates | Looks for a new release when it starts and every six hours, downloads it in the background, and installs it when you click **Update** in the title bar. Can be turned off in Settings |
 
 <p align="center">
@@ -52,6 +53,8 @@ keys in Still, Reel and Leaf.
 | `F` / `F11` | Full screen (`Esc` leaves it) |
 | `?` | All shortcuts |
 | `Ctrl ,` | Settings |
+| `Ctrl W` / `Ctrl Q` | Close the window / quit |
+| `Tab` | Go through the controls; `Enter` or `Space` presses one, `Esc` goes back to the image |
 
 Large images open in the background and are shown from a set of
 pre-scaled copies, so a 50-megapixel photo in a small window draws as fast

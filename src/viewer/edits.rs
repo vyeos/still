@@ -247,11 +247,9 @@ impl Viewer {
         }
         let name = self.doc.as_ref().map(|d| file_name(&d.path)).unwrap_or_default();
         self.leaving = Some(Leaving { name: name.into(), then: Box::new(then) });
-        // The dialog takes the keys: drop a half-typed zoom level, and make sure
-        // focus is on the viewer (not the settings panel) so Enter and Esc reach it.
+        // The dialog takes the keys: drop a half-typed zoom level.
         self.zoom_entry = None;
         self.drag = None;
-        window.focus(&self.focus_handle);
         cx.notify();
     }
 

@@ -169,10 +169,14 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let settings = cx.new(|cx| Settings::new(&crate::APP, keys::shortcuts(), cx));
+    pub fn new(initial: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = Settings::shared(&crate::APP, keys::shortcuts, cx);
         let settings_events = [
-            cx.subscribe(&settings, |this, _, _: &Closed, cx| this.close_settings(cx)),
+            cx.subscribe_in(&settings, window, |this, _, closed: &Closed, window, cx| {
+                if closed.window == window.window_handle().window_id() {
+                    this.close_settings(cx);
+                }
+            }),
             // The title bar shows the update button.
             cx.observe(&settings, |_, _, cx| cx.notify()),
         ];

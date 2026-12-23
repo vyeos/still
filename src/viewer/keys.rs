@@ -30,6 +30,7 @@ actions!(
         Escape,
         ToggleShortcuts,
         ToggleSettings,
+        CloseWindow,
         Quit,
     ]
 );
@@ -39,6 +40,7 @@ pub const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctr
 pub const SAVE_AS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift S" } else { "Ctrl Shift S" };
 pub const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
 pub const REDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift Z" } else { "Ctrl Y" };
+pub const CLOSE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd W" } else { "Ctrl W" };
 pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
 pub const ZOOM_IN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd =" } else { "Ctrl =" };
 pub const ZOOM_OUT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd -" } else { "Ctrl -" };
@@ -89,6 +91,8 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("F / F11", "Full screen"),
             ("?", "Shortcuts"),
             (SETTINGS_KEYS, "Settings"),
+            ("Tab", "Go through the controls"),
+            (CLOSE_KEYS, "Close the window"),
         ],
     ),
 ];
@@ -101,6 +105,8 @@ pub fn shortcuts() -> Shortcuts {
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
+    // These also work while Settings is open; nothing else reaches the image then.
+    let over = Some("Viewer || Settings");
     cx.bind_keys([
         KeyBinding::new("secondary-o", Open, ctx),
         KeyBinding::new("left", Prev, ctx),
@@ -127,11 +133,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("x", SwapAspect, Some("Crop")),
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
-        KeyBinding::new("escape", Escape, ctx),
-        KeyBinding::new("shift-/", ToggleShortcuts, ctx),
-        KeyBinding::new("?", ToggleShortcuts, ctx),
-        KeyBinding::new("secondary-,", ToggleSettings, ctx),
+        KeyBinding::new("escape", Escape, over),
+        KeyBinding::new("shift-/", ToggleShortcuts, over),
+        KeyBinding::new("?", ToggleShortcuts, over),
+        KeyBinding::new("secondary-,", ToggleSettings, over),
         KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-w", Quit, None),
+        KeyBinding::new("secondary-w", CloseWindow, None),
     ]);
 }

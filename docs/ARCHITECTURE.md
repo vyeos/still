@@ -220,9 +220,9 @@ Still can't write falls back to Save as.
 Leaving an image with unsaved edits asks first, in Still's own dialog
 (`ui/dialog.rs`, not the system message box): Save / Save as… / Don't save /
 Cancel, with Enter for Save and Esc for Cancel. While it is up the root key
-context is `Dialog`, so no viewer shortcut fires underneath it. Every way out
-goes through `Viewer::leave_then`: open, drop, previous / next, `Ctrl Q` /
-`Ctrl W`, "Open with" on macOS, and the window's close button
+context is `Dialog` (and `Settings` while that is open), so no viewer shortcut fires underneath it. Every way out
+goes through `Viewer::leave_then`: open, drop, previous / next, `Ctrl Q`
+(every window is asked, `family::quit`), `Ctrl W`, an update, and the window's close button
 (`on_window_should_close`, or `Quit` where Still draws the button itself).
 Save runs the deferred step only once the file is written; cancelling the
 name picker or a failed save keeps the image open.
@@ -244,6 +244,11 @@ itself in as `family::AppInfo` (`main.rs`).
   a redraw.
 - `kit.rs`: the widgets: title bar, dock, buttons, menus, dialogs, tooltips,
   messages, the empty and error screens.
+- `focus.rs`: which part of the window has the keys: Tab between the controls,
+  dialogs that keep them (`focus::keep`), and the content getting them back.
+  GPUI 0.2 has no support for screen readers; 0.3, which Leaf uses, does.
+- `menu.rs`: the right-click menu. An app passes rows to `menu::show`;
+  `kit::window_root` draws it, and it swallows every key while it is open.
 - `icons/` and `icons.rs`: the icons, and the list that puts them in the binary.
 - `input.rs`: the text input (GPUI's example, ported).
 - `fonts.rs`: the list of installed fonts behind Settings' font rows.
@@ -251,6 +256,15 @@ itself in as `family::AppInfo` (`main.rs`).
   bar's update button. It owns the theme and looks at the file's timestamp on
   a timer, so a change made by hand or in another app shows within two seconds.
 - `update.rs`: release checks, downloads and installs (see RELEASE.md).
+  Downloads go to a folder only the user can get into (`~/.cache/vyeos`,
+  `~/Library/Caches/vyeos`, `%LOCALAPPDATA%\vyeos`), are checked again as
+  they are installed, and are replaced all together or not at all.
+- `quit.rs`: asks every window before the app quits or restarts into an
+  update. A window with something to lose registers `quit::guard`.
+- `instance.rs`: one running app. The first takes `instance.lock` and listens
+  on a localhost port named in `instance.txt` (with a token); a later launch
+  forwards its files there and exits. The version an update starts comes with
+  `--after-update` and waits for the old one to be gone.
 
 ## Patterns all three share
 
