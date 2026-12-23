@@ -61,6 +61,8 @@ const WINDOW: (f32, f32) = (1120., 740.);
 const FIRST_FIT: (u32, u32) = (2 * WINDOW.0 as u32, 2 * WINDOW.1 as u32);
 
 fn main() {
+    family::free_large_buffers_at_once();
+
     // Images opened while Still runs go to the one running.
     let launch = Launch::from_args();
     let (open_tx, open_rx) = flume::unbounded();
