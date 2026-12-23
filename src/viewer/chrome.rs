@@ -9,7 +9,10 @@ use super::Viewer;
 use crate::family::panel::Page;
 
 const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
+/// How long a message stays: one that says what just happened, and one that
+/// has to be read (as in Leaf and Reel).
 const OSD_FOR: Duration = Duration::from_millis(1200);
+const NOTE_FOR: Duration = Duration::from_millis(4500);
 
 impl Viewer {
     /// Closes the topmost thing: the file info or Settings, then crop mode, then full screen.
@@ -42,11 +45,25 @@ impl Viewer {
 
     /// A short message at the top of the stage.
     pub(crate) fn show_osd(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.osd = Some(text.into());
+        self.show_message(text.into(), OSD_FOR, cx);
+    }
+
+    /// One that takes a moment to read.
+    pub(crate) fn show_note(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show_message(text.into(), NOTE_FOR, cx);
+    }
+
+    /// What went wrong.
+    pub(crate) fn show_error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.show_note(text, cx);
+    }
+
+    fn show_message(&mut self, text: SharedString, stays: Duration, cx: &mut Context<Self>) {
+        self.osd = Some(text);
         self.osd_gen += 1;
         let generation = self.osd_gen;
         self.osd_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(OSD_FOR).await;
+            cx.background_executor().timer(stays).await;
             this.update(cx, |viewer, cx| {
                 if viewer.osd_gen == generation {
                     viewer.osd = None;
@@ -79,7 +96,7 @@ impl Viewer {
                     && viewer.drag.is_none()
                     && viewer.crop.is_none()
                     && viewer.zoom_entry.is_none()
-                    && viewer.leaving.is_none();
+                    && viewer.question.is_none();
                 if idle && viewer.chrome_visible {
                     viewer.chrome_visible = false;
                     viewer.chrome_gen += 1;

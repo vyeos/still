@@ -1,142 +1,161 @@
-//! Rotate, flip, crop, undo and redo, run in the background one at a time, saving (over
-//! the file or as a new one), and asking before unsaved edits are left behind.
+//! Rotate, flip, crop, undo and redo.
+//!
+//! An edit is made the moment it is asked for: it goes into [`Doc::history`],
+//! and from then on the image counts as edited, whatever is on screen. The
+//! picture follows in the background ([`Viewer::catch_up`]), several edits at a
+//! time if they came in quickly.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use anyhow::Result;
 use gpui::*;
-use image::{DynamicImage, ImageFormat};
 
-use super::{Step, Viewer, file_name};
-use crate::document::{self, Edit, Picture, Turn};
+use super::{Doc, Viewer};
+use crate::animation;
+use crate::document::{self, Edit, Picture, Pose, Turn};
+use crate::source::{Parts, Source};
 
-/// How many crops keep the image from before them, for a quick undo (its
-/// display textures are built again). Each costs the image, 3 to 4 bytes a
-/// pixel for most photos; older crops undo by replaying.
-const KEEP_BEFORE: usize = 2;
+/// Whole pictures kept from before the last crops, for a quick undo. Older ones
+/// are made again from the file.
+const KEPT: usize = 2;
+/// And how much memory they may take together.
+const KEPT_BYTES: usize = 512 << 20;
 
-/// What to do once a save goes through (see [`Viewer::leave_then`]).
-type AfterSave = Box<dyn FnOnce(&mut Viewer, &mut Window, &mut Context<Viewer>)>;
-
-/// The "save your edits?" dialog is up: an image with unsaved edits is being
-/// left, and `then` (open another, close the window…) waits for the answer.
-pub struct Leaving {
-    /// The file name the dialog asks about.
-    pub name: SharedString,
-    then: AfterSave,
+/// How a picture with other edits is made from what there is.
+enum Route {
+    /// Every texture turned.
+    Turn(Picture, Pose),
+    /// Edits made on top of an earlier picture.
+    Onward(Picture, Vec<Edit>),
+    /// All over again, from the file.
+    Source(Arc<Source>, usize, Vec<Edit>),
 }
 
-/// The buttons of the unsaved-edits dialog.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum LeaveAnswer {
-    /// Write the edits over the file, then leave.
-    Save,
-    /// Write them to a new file, then leave.
-    SaveAs,
-    /// Leave without saving.
-    Discard,
-    /// Stay on the image.
-    Cancel,
+impl Route {
+    fn run(self) -> Result<Picture> {
+        match self {
+            Route::Turn(picture, pose) => Ok(picture.posed(pose)),
+            Route::Onward(picture, edits) => Ok(picture.edited(&edits)),
+            Route::Source(source, frame, edits) => {
+                let picture = match source.parts {
+                    Parts::Frames => source.frame(animation::frame(&source, frame)?),
+                    _ => source.whole()?,
+                };
+                Ok(picture.edited(&edits))
+            }
+        }
+    }
 }
 
-/// Pixel work done in the background, one job at a time, in order.
-#[derive(Clone, Copy)]
-pub enum Job {
-    Apply(Edit),
-    Undo,
-    /// Applies the last undone edit again.
-    Redo,
+impl Doc {
+    /// The quickest way to the whole picture with all the edits.
+    fn route(&self) -> Route {
+        // A kept picture may be of another frame of an animation.
+        let kept = self.kept.iter().filter(|_| self.playing.is_none());
+        let there: Vec<_> = self.whole.iter().chain(kept.rev()).collect();
+        if let Some((turns, picture)) =
+            there.iter().find_map(|(edits, picture)| Some((document::turns_between(edits, &self.history)?, picture)))
+        {
+            return Route::Turn(picture.clone(), Pose::of(turns));
+        }
+        let onward =
+            there.iter().filter(|(edits, _)| self.history.starts_with(edits)).max_by_key(|(edits, _)| edits.len());
+        match onward {
+            Some((edits, picture)) => Route::Onward(picture.clone(), self.history[edits.len()..].to_vec()),
+            None => Route::Source(self.source.clone(), self.frame(), self.history.clone()),
+        }
+    }
+
+    /// A new whole picture: the one from before a crop is kept.
+    fn set_whole(&mut self, edits: Vec<Edit>, picture: Picture) {
+        let old = self.whole.replace((edits, picture));
+        let (now, _) = self.whole.as_ref().expect("just set");
+        let cropped =
+            |old: &[Edit]| now.starts_with(old) && now[old.len()..].iter().any(|e| matches!(e, Edit::Crop { .. }));
+        if let Some(old) = old.filter(|(edits, _)| cropped(edits)) {
+            self.kept.retain(|(edits, _)| *edits != old.0);
+            self.kept.push(old);
+            while self.kept.len() > KEPT || self.kept.iter().map(|(_, p)| p.bytes()).sum::<usize>() > KEPT_BYTES {
+                self.kept.remove(0);
+            }
+        }
+    }
+
+    /// Everything about the picture on screen, to make a whole one elsewhere:
+    /// for copying and printing.
+    pub(super) fn whole_picture(&self) -> impl FnOnce() -> Result<Picture> + Send + 'static {
+        let route = self.route();
+        move || route.run()
+    }
 }
 
 impl Viewer {
+    /// The picture on screen hasn't caught up with the edits yet.
     pub(crate) fn busy(&self) -> bool {
-        self.running.is_some() || !self.jobs.is_empty()
+        self.doc.as_ref().is_some_and(|d| d.shown != d.history)
     }
 
-    pub(crate) fn queue(&mut self, job: Job, cx: &mut Context<Self>) {
+    /// Makes an edit, and shows it as soon as it can.
+    pub(crate) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
         if !self.ready() {
             return;
         }
-        self.jobs.push_back(job);
-        self.run_next_job(cx);
+        let Some(doc) = self.doc.as_mut() else { return };
+        // A new edit leaves nothing to redo.
+        doc.undone.clear();
+        doc.history.push(edit);
+        self.catch_up(cx);
     }
 
-    /// Starts the next queued job unless one is running. Each job starts from the
-    /// result of the one before it.
+    /// Decodes the shown image in full, if it isn't yet: for zooming in, a crop,
+    /// or because it is looked at for a while.
+    pub(crate) fn need_whole(&mut self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.as_mut().filter(|d| !d.want_whole) {
+            doc.want_whole = true;
+            self.catch_up(cx);
+        }
+    }
+
+    /// Brings the picture on screen in line with the edits, in the background.
     ///
-    /// The cheapest route is taken for each: a turn or flip moves the existing
-    /// display textures' pixels instead of building new ones; undoing one turns
-    /// back; undoing a crop builds textures for the image kept from before it.
-    /// Only an old crop whose image was let go replays the edits from the
-    /// original. Redo applies the edit again, the same way as the first time.
-    ///
-    /// Each job hands back, with its picture, the image as it was before the
-    /// edit when it read it out (a crop always does; a turn only for the
-    /// first edit, which needs it as the original).
-    pub(crate) fn run_next_job(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+    /// Turns are shown at once from the texture the window needs, which takes a
+    /// millisecond or so whatever the size of the image; the large ones follow.
+    /// A crop is cut from the whole picture, undoing one goes back to the
+    /// picture from before it.
+    pub(crate) fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.running.is_some() || !self.ready() {
             return;
         }
-        let Some(doc) = self.doc.as_ref() else {
-            self.jobs.clear();
-            return;
+        let Some(doc) = self.doc.as_ref() else { return };
+        let edits = doc.history.clone();
+        let turns = (doc.shown != edits).then(|| document::turns_between(&doc.shown, &edits));
+        let work = match turns {
+            Some(Some(turns)) => {
+                let (picture, fit, pose) = (doc.picture.clone(), self.screen, Pose::of(turns));
+                cx.background_executor().spawn(async move {
+                    let quick = fit.map_or_else(|| picture.clone(), |fit| picture.trimmed(fit).0);
+                    Ok(quick.posed(pose))
+                })
+            }
+            None if !doc.picture.partial || !(doc.want_whole || doc.whole.is_some()) => return,
+            _ => {
+                let route = doc.route();
+                cx.background_executor().spawn(async move { route.run() })
+            }
         };
-        if doc.picture.partial {
-            // Shown from its screen-size textures: the jobs run once the full
-            // image is decoded (see `Viewer::upgrade`).
-            return;
-        }
-        let Some(job) = self.jobs.pop_front() else { return };
         let generation = self.load_gen;
-        let picture = doc.picture.clone();
-        // The first edit also reads out the image as it is now, for undo to replay from.
-        let keep_original = doc.original.is_none();
-        let edit = match job {
-            Job::Apply(edit) => Some(edit),
-            Job::Undo => None,
-            Job::Redo => {
-                let Some(&edit) = doc.undone.last() else {
-                    self.show_osd("Nothing to redo", cx);
-                    return self.run_next_job(cx);
-                };
-                Some(edit)
-            }
-        };
-        let work = match edit {
-            Some(Edit::Turn(turn)) => cx.background_executor().spawn(async move {
-                rayon::join(|| picture.turned(turn), || keep_original.then(|| picture.image()))
-            }),
-            Some(edit) => cx.background_executor().spawn(async move {
-                let image = picture.image();
-                (Picture::new(edit.apply(&image)), Some(image))
-            }),
-            None => {
-                let Some(step) = doc.history.last() else {
-                    self.show_osd("Nothing to undo", cx);
-                    return self.run_next_job(cx);
-                };
-                match (step.edit, step.before.clone()) {
-                    (Edit::Turn(turn), _) => {
-                        cx.background_executor().spawn(async move { (picture.turned(turn.inverse()), None) })
-                    }
-                    (_, Some(before)) => cx.background_executor().spawn(async move { (Picture::new(before), None) }),
-                    (_, None) => {
-                        let original = doc.original.clone().expect("an edited image keeps its original");
-                        let edits: Vec<Edit> = doc.history[..doc.history.len() - 1].iter().map(|s| s.edit).collect();
-                        cx.background_executor()
-                            .spawn(async move { (Picture::new(document::replay(&original, &edits)), None) })
-                    }
-                }
-            }
-        };
         self.running = Some(cx.spawn(async move |this, cx| {
-            let (picture, prior) = work.await;
+            let result = work.await;
             this.update(cx, |viewer, cx| {
-                viewer.running = None;
-                if viewer.load_gen == generation {
-                    viewer.finish_job(job, picture, prior, cx);
+                if viewer.load_gen != generation {
+                    return;
                 }
-                viewer.run_next_job(cx);
+                viewer.running = None;
+                match result {
+                    Ok(picture) => viewer.show_edited(edits, picture),
+                    Err(err) => viewer.cannot_edit(err, cx),
+                }
+                viewer.catch_up(cx);
                 cx.notify();
             })
             .ok();
@@ -144,69 +163,47 @@ impl Viewer {
         cx.notify();
     }
 
-    /// Shows a finished job's picture. `prior` is the image from before an
-    /// edit, if the job read it out (see [`Viewer::run_next_job`]).
-    fn finish_job(&mut self, job: Job, picture: Picture, prior: Option<Arc<DynamicImage>>, cx: &mut Context<Self>) {
+    /// Puts a picture with `edits` on screen.
+    pub(super) fn show_edited(&mut self, edits: Vec<Edit>, picture: Picture) {
         let Some(doc) = self.doc.as_mut() else { return };
-        let old = std::mem::replace(&mut doc.picture, picture);
-        let before = (old.size().0 as f32, old.size().1 as f32);
-        self.retired.extend(old.levels);
-        let redone = match job {
-            Job::Redo => doc.undone.pop(),
-            // A new edit leaves nothing to redo.
-            Job::Apply(_) => {
-                doc.undone.clear();
-                None
-            }
-            Job::Undo => None,
-        };
-        let applied = if let Job::Apply(edit) = job { Some(edit) } else { redone };
-        let message = match applied {
-            Some(edit) => {
-                if doc.original.is_none() {
-                    // The first edit: what it started from is the file's image.
-                    // A crop shares it with the step's `before`.
-                    doc.original = prior.clone();
-                }
-                let before = matches!(edit, Edit::Crop { .. }).then_some(prior).flatten();
-                doc.history.push(Step { edit, before });
-                // Keep the images from before the latest few crops only.
-                let mut kept = 0;
-                for step in doc.history.iter_mut().rev().filter(|s| s.before.is_some()) {
-                    kept += 1;
-                    if kept > KEEP_BEFORE {
-                        step.before = None;
-                    }
-                }
-                match edit {
-                    _ if redone.is_some() => Some("Redo".to_string()),
-                    Edit::Turn(_) => None,
-                    Edit::Crop { w, h, .. } => Some(format!("Cropped to {w}×{h}")),
-                }
-            }
-            None => {
-                doc.undone.extend(doc.history.pop().map(|step| step.edit));
-                if doc.history.is_empty() {
-                    // Back to the file's pixels: `picture` is the original again.
-                    doc.original = None;
-                }
-                Some("Undo".to_string())
-            }
-        };
+        let mut size = doc.picture.size();
+        let old = std::mem::replace(&mut doc.picture, picture.clone());
+        let before = std::mem::replace(&mut doc.shown, edits.clone());
+        let kept = |level: &Arc<RenderImage>| picture.levels.iter().any(|l| Arc::ptr_eq(l, level));
+        self.retired.extend(old.levels.into_iter().filter(|level| !kept(level)));
+        let changed = before != edits;
+        if !picture.partial {
+            doc.set_whole(edits.clone(), picture);
+        }
+        if !changed {
+            // The same, only sharper.
+            return;
+        }
         // Turning or flipping while cropping takes the crop rectangle along.
-        if let (Some(crop), Some(Edit::Turn(turn))) = (self.crop.as_mut(), applied) {
-            crop.rect = crop.rect.turned(turn, before);
-            crop.portrait ^= turn.swaps_sides();
+        if let (Some(crop), Some(turns)) = (self.crop.as_mut(), document::turns_between(&before, &edits)) {
+            for turn in turns {
+                crop.rect = crop.rect.turned(turn, (size.0 as f32, size.1 as f32));
+                crop.portrait ^= turn.swaps_sides();
+                size = Pose::from(turn).size(size);
+            }
         }
         self.finish_glide();
         self.pan = (0., 0.);
-        if let Some(message) = message {
-            self.show_osd(message, cx);
+    }
+
+    /// The file can't be decoded in full after all (it is gone, or changed):
+    /// the edits that needed that are taken back.
+    fn cannot_edit(&mut self, err: anyhow::Error, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.as_mut() {
+            doc.history = doc.shown.clone();
+            doc.undone.clear();
+            doc.want_whole = false;
         }
+        self.show_error(format!("Couldn't load the full image. {err}"), cx);
     }
 
     pub(crate) fn turn(&mut self, turn: Turn, cx: &mut Context<Self>) {
-        self.queue(Job::Apply(Edit::Turn(turn)), cx);
+        self.edit(Edit::Turn(turn), cx);
     }
 
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
@@ -215,184 +212,129 @@ impl Viewer {
             self.cancel_crop(cx);
             return;
         }
-        self.queue(Job::Undo, cx);
+        let undone = self.ready().then(|| self.doc.as_mut()).flatten().and_then(|doc| {
+            let edit = doc.history.pop()?;
+            doc.undone.push(edit);
+            Some(())
+        });
+        if undone.is_some() {
+            self.show_osd("Undo", cx);
+            self.catch_up(cx);
+        } else if !self.bring_back(cx) {
+            self.show_osd("Nothing to undo", cx);
+        }
     }
 
     pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
         // Not under an unfinished crop: the edit redone could be a crop itself.
-        if self.crop.is_none() {
-            self.queue(Job::Redo, cx);
+        if self.crop.is_some() || !self.ready() {
+            return;
         }
+        let redone = self.doc.as_mut().and_then(|doc| {
+            let edit = doc.undone.pop()?;
+            doc.history.push(edit);
+            Some(())
+        });
+        self.show_osd(if redone.is_some() { "Redo" } else { "Nothing to redo" }, cx);
+        self.catch_up(cx);
     }
 
     /// The open image has turns, flips or crops that aren't in any file yet.
     pub(crate) fn unsaved(&self) -> bool {
         self.doc.as_ref().is_some_and(|d| d.edited())
     }
+}
 
-    /// Runs `then` (open another image, quit…) once the open image's edits are
-    /// saved or let go. With unsaved edits it asks first, in Still's own dialog
-    /// (see [`Viewer::answer_leave`]); `then` waits there until it is answered.
-    pub(crate) fn leave_then(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        if !self.unsaved() {
-            return then(self, window, cx);
-        }
-        if self.leaving.is_some() {
-            return;
-        }
-        let name = self.doc.as_ref().map(|d| file_name(&d.path)).unwrap_or_default();
-        self.leaving = Some(Leaving { name: name.into(), then: Box::new(then) });
-        // The dialog takes the keys: drop a half-typed zoom level.
-        self.zoom_entry = None;
-        self.drag = None;
-        cx.notify();
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::{Doc, KEPT, Route};
+    use crate::document::{self, Edit, Pose, Turn};
+    use crate::source::tests::{animation, encoded, photo};
+    use crate::source::{Decoded, Format, Source};
+
+    const RIGHT: Edit = Edit::Turn(Turn::Right);
+    const CROP: Edit = Edit::Crop { x: 10, y: 5, w: 100, h: 200 };
+
+    fn doc(partial: bool) -> Doc {
+        let source = Arc::new(Source::from_bytes(encoded(&photo(400, 300), Format::Png)).unwrap());
+        let picture = source.whole().unwrap();
+        let picture = if partial { picture.trimmed((100, 100)).0 } else { picture };
+        Doc::new(Some("a.png".into()), Decoded { source, picture })
     }
 
-    /// The unsaved-edits dialog was answered. Save and Save as run the waiting
-    /// step only once the file is written; a failed or cancelled save keeps the
-    /// image open. Don't save runs it straight away; Cancel drops it.
-    pub(crate) fn answer_leave(&mut self, answer: LeaveAnswer, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Leaving { then, .. }) = self.leaving.take() else { return };
-        cx.notify();
-        match answer {
-            LeaveAnswer::Save => self.save_over_then(window, cx, Some(then)),
-            LeaveAnswer::SaveAs => self.save_as_then(window, cx, Some(then)),
-            LeaveAnswer::Discard => then(self, window, cx),
-            LeaveAnswer::Cancel => {}
-        }
+    /// Whatever the way there, the picture is the one a save would write.
+    fn check(doc: &Doc) {
+        let made = doc.route().run().unwrap();
+        let expected = document::replay(doc.source.pixels().unwrap(), Pose::UPRIGHT, &doc.history);
+        assert!(!made.partial);
+        assert_eq!(made.image(), expected);
     }
 
-    /// The window's close button (or Alt F4): closes at once without unsaved
-    /// edits, otherwise asks and keeps the window open until answered.
-    pub(crate) fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.unsaved() {
-            return true;
-        }
-        self.leave_then(window, cx, |_, window, _| window.remove_window());
-        false
-    }
-
-    /// Save (Ctrl S): writes the edits over the open file.
-    pub(crate) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.unsaved() {
-            if self.ready() {
-                self.show_osd("No edits to save", cx);
+    #[test]
+    fn every_way_to_a_picture_ends_at_the_same_one() {
+        for partial in [false, true] {
+            let mut doc = doc(partial);
+            assert!(matches!(doc.route(), Route::Source(..)) == partial);
+            for step in [&[RIGHT][..], &[RIGHT, CROP], &[RIGHT, CROP, RIGHT], &[RIGHT], &[], &[CROP]] {
+                doc.history = step.to_vec();
+                check(&doc);
+                let made = doc.route().run().unwrap();
+                doc.set_whole(doc.history.clone(), made);
             }
-            return;
         }
-        self.save_over_then(window, cx, None);
     }
 
-    /// Save as (Ctrl Shift S): writes the image to a new file.
-    pub(crate) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_as_then(window, cx, None);
+    #[test]
+    fn undoing_a_crop_starts_from_the_picture_before_it() {
+        let mut doc = doc(false);
+        doc.history = vec![RIGHT, CROP];
+        let cropped = doc.route().run().unwrap();
+        doc.set_whole(doc.history.clone(), cropped);
+        assert_eq!(doc.kept.len(), 1);
+        doc.history = vec![RIGHT];
+        assert!(matches!(doc.route(), Route::Turn(..)));
+        check(&doc);
+        // Only so many are kept.
+        for n in 1..6 {
+            doc.history =
+                [vec![RIGHT], (0..n).map(|i| Edit::Crop { x: 1, y: 1, w: 90 - 2 * i, h: 90 - 2 * i }).collect()]
+                    .concat();
+            let made = doc.route().run().unwrap();
+            doc.set_whole(doc.history.clone(), made);
+        }
+        assert!(doc.kept.len() <= KEPT);
     }
 
-    /// Writes the image over its own file, then runs `after` if that went
-    /// through. A file Still can't write (an unknown extension) asks for a name.
-    fn save_over_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
-        if self.saving || self.busy() {
-            return;
-        }
-        let Some(doc) = self.doc.as_ref() else { return };
-        if !document::can_save(&doc.path) {
-            return self.save_as_then(window, cx, after);
-        }
-        let (path, picture, generation) = (doc.path.clone(), doc.picture.clone(), self.load_gen);
-        self.write(path, picture, generation, after, window, cx);
-    }
-
-    /// Asks for a new name (or the file itself, if picked), writes the image
-    /// there, then runs `after` if the save went through.
-    fn save_as_then(&mut self, window: &mut Window, cx: &mut Context<Self>, after: Option<AfterSave>) {
-        if self.saving || self.busy() {
-            return;
-        }
-        let Some(doc) = self.doc.as_ref() else { return };
-        if doc.picture.partial {
-            // Still decoding the full image, a moment after stepping to it.
-            return;
-        }
-        let dir = doc.path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let stem = doc.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "image".into());
-        let ext = doc.path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "png".into());
-        let suggested = format!("{stem}-edited.{ext}");
-        let picture = doc.picture.clone();
-        let generation = self.load_gen;
-        let target = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = target.await else { return };
-            this.update_in(cx, |viewer, window, cx| viewer.write(path, picture, generation, after, window, cx)).ok();
-        })
-        .detach();
-    }
-
-    /// Writes `picture` to `path` in the background, then shows the file.
-    fn write(
-        &mut self,
-        path: PathBuf,
-        picture: Picture,
-        generation: usize,
-        after: Option<AfterSave>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.saving {
-            return;
-        }
-        self.saving = true;
-        cx.notify();
-        let work = cx.background_executor().spawn({
-            let (path, picture) = (path.clone(), picture.clone());
-            async move { document::save(&picture.image(), &path) }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
-            this.update_in(cx, |viewer, window, cx| {
-                viewer.saving = false;
-                match result {
-                    Ok(bytes) => {
-                        viewer.saved(path, picture, bytes, generation, cx);
-                        if let Some(after) = after {
-                            after(viewer, window, cx);
-                        }
-                    }
-                    Err(err) => viewer.show_osd(format!("Couldn't save: {err}"), cx),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// After a save, the window shows the new file: its edits are now the original.
-    fn saved(&mut self, path: PathBuf, picture: Picture, bytes: u64, generation: usize, cx: &mut Context<Self>) {
-        self.show_osd(format!("Saved {}", file_name(&path)), cx);
-        if self.load_gen != generation {
-            return;
-        }
-        let Some(doc) = self.doc.as_mut() else { return };
-        if !doc.picture.same(&picture) {
-            // Edited again while saving: keep those edits, only note the new file.
-            return;
-        }
-        doc.original = None;
+    #[test]
+    fn edited_is_what_differs_from_the_file() {
+        let mut doc = doc(false);
+        assert!(!doc.edited());
+        doc.history = vec![RIGHT, Edit::Turn(Turn::Left)];
+        assert!(!doc.edited(), "right and left again is the file");
+        doc.history = vec![RIGHT];
+        assert!(doc.edited());
+        // Saved: undoing that is a change now, and redoing it none.
+        doc.saved = doc.history.clone();
+        assert!(!doc.edited());
         doc.history.clear();
-        doc.undone.clear();
-        doc.format = ImageFormat::from_path(&path).ok();
-        doc.bytes = bytes;
-        doc.path = path.clone();
-        // A lossy format means the file holds slightly different pixels than the
-        // screen: never keep this copy around as if it were the file's.
-        doc.modified = None;
-        self.title = file_name(&path).into();
-        self.path = Some(path.clone());
-        self.list_folder(&path, cx);
+        assert!(doc.edited());
+        doc.path = None;
+        doc.history = doc.saved.clone();
+        assert!(doc.edited(), "a pasted image isn't in a file");
+    }
+
+    #[test]
+    fn an_animations_frame_is_edited_not_its_first() {
+        let source = Arc::new(Source::from_bytes(animation(3)).unwrap());
+        let picture = source.whole().unwrap();
+        let mut doc = Doc::new(Some("a.gif".into()), Decoded { source, picture });
+        doc.playing.as_mut().unwrap().index = 2;
+        doc.whole = None;
+        doc.history = vec![RIGHT];
+        let made = doc.route().run().unwrap();
+        assert_eq!(made.size(), (8, 12));
+        assert!(made.image().to_rgb8().get_pixel(2, 2).0[0].abs_diff(100) < 6);
     }
 }
