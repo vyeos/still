@@ -81,6 +81,23 @@ pub fn dir() -> Option<PathBuf> {
     }
 }
 
+/// Gives large buffers (a picture, a page) back to the system as soon as they
+/// are let go of. glibc stops doing that by itself: after the first few it
+/// keeps blocks of up to 32 MB for later. Call it first thing in `main`. Not
+/// for an app that takes and lets go of such buffers all the time, as Reel does
+/// with its frames: each one would have to be mapped anew.
+pub fn free_large_buffers_at_once() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_MMAP_THRESHOLD: i32 = -3;
+        // SAFETY: only sets a number, before there is any other thread.
+        unsafe { mallopt(M_MMAP_THRESHOLD, 1 << 20) };
+    }
+}
+
 /// `app`'s own folder in it.
 pub fn app_dir(app: &AppInfo) -> Option<PathBuf> {
     Some(dir()?.join(app.slug))

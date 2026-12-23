@@ -39,6 +39,8 @@ pub static APP: family::AppInfo =
     family::AppInfo { name: "Still", slug: "still", repo: "vyeos/still", accent: theme::ACCENT, library: None };
 
 fn main() {
+    family::free_large_buffers_at_once();
+
     // Images opened while Still runs go to the one running.
     let launch = Launch::from_args();
     let (open_tx, open_rx) = flume::unbounded();
