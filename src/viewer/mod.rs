@@ -39,6 +39,7 @@ use crate::document::{self, Edit, Picture, Pose};
 use crate::family::panel::{Closed, Settings};
 use crate::source::{Cancel, Decoded, Format, Source, Stamp};
 use crate::trash::Trashed;
+use crate::ui::leaving::Leaving;
 use crate::ui::tiles::Tiles;
 
 pub use ask::Question;
@@ -186,8 +187,10 @@ pub struct Viewer {
     pub(crate) question: Option<Question>,
     /// Files moved to the trash, the latest last, to bring back.
     pub(crate) deleted: Vec<Trashed>,
-    /// Textures no longer shown; freed from the GPU atlas on the next render.
+    /// Textures no longer shown, up to the next render. Then they are `leaving`,
+    /// and freed from the GPU atlas shortly after.
     pub(crate) retired: Vec<Arc<RenderImage>>,
+    pub(crate) leaving: Leaving,
     /// The parts of a very large image that are in view.
     pub(crate) tiles: Rc<RefCell<Tiles>>,
 
@@ -271,6 +274,7 @@ impl Viewer {
             question: None,
             deleted: Vec::new(),
             retired: Vec::new(),
+            leaving: Leaving::default(),
             tiles: Rc::default(),
             zoom: None,
             glide: None,

@@ -55,6 +55,7 @@ src/
   ui/             drawing, one file per window region
     mod.rs          `Render for Viewer`, per-frame bookkeeping
     titlebar.rs     the file's name and info, Open, Shortcuts, Settings
+    leaving.rs      freeing textures once their upload is through
     stage.rs        the image, crop overlay, empty / loading / error states
     tiles.rs        painting the image from its textures, in tiles when it is very large
     dock.rs         the controls along the bottom, full-screen overlay
@@ -124,8 +125,11 @@ read them; only `viewer/` changes them.
    for a tenth of a second or more: only the 1,000 px tiles in view are, two a
    frame, over the largest texture that may go up whole (`ui/tiles.rs`, which
    also says why the tiles don't show).
-5. **Free.** A texture that is replaced goes on `retired` and is dropped from
-   GPU memory at the start of the next render, once it is out of the scene.
+5. **Free.** A texture that is replaced goes on `retired`. The next render
+   leaves it out of the scene, and two ticks later it is dropped from GPU
+   memory (`ui/leaving.rs`). Not at once: a key press draws without presenting,
+   so its upload can still be waiting, and on Linux GPUI 0.2 panics when a
+   texture goes before its upload.
 
 **Leaf** does it differently because a PDF page is vector and a document
 can have thousands of pages. It renders on demand: the visible pages (plus two
@@ -358,8 +362,8 @@ itself in as `family::AppInfo` (`main.rs`).
 - **Stale work is dropped, not waited for.** Generation counters (Still's
   `load_gen`, Leaf's `render_generation`), and a flag a decode looks at before
   it starts.
-- **Replaced textures are freed explicitly** with `drop_image` on the next
-  render, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
+- **Replaced textures are freed explicitly** with `drop_image` two
+  ticks after the render that leaves them out, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
 - **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
 - **Memory has a stated bound.** Still: two neighbours at screen size, two

@@ -17,6 +17,7 @@
 
 mod dialog;
 mod dock;
+pub mod leaving;
 mod stage;
 pub mod tiles;
 mod titlebar;
@@ -178,13 +179,23 @@ impl Viewer {
         if self.advance_glide(window) {
             window.request_animation_frame();
         }
-        // Textures that were replaced are no longer in the scene being built: free their GPU memory.
+        // Textures that were replaced are no longer in the scene being built: free
+        // their GPU memory, once that is safe (leaving.rs).
         if self.doc.is_none() {
             self.tiles.borrow_mut().clear();
         }
         self.retired.extend(self.tiles.borrow_mut().retired());
-        for image in self.retired.drain(..) {
-            cx.drop_image(image, Some(window));
+        let shown = self.doc.as_ref().map_or(&[][..], |doc| &doc.picture.levels);
+        if let Some(batch) = self.leaving.render(std::mem::take(&mut self.retired), shown) {
+            let viewer = cx.entity().downgrade();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, cx| {
+                    let textures = viewer.update(cx, |viewer, _| viewer.leaving.free(batch)).unwrap_or_default();
+                    for texture in textures {
+                        cx.drop_image(texture, Some(window));
+                    }
+                });
+            });
         }
         let (size, scale) = (window.viewport_size(), window.scale_factor());
         let device = |side: Pixels| (f32::from(side) * scale).ceil() as u32;
