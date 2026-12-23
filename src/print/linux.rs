@@ -21,7 +21,8 @@ use super::{Job, Outcome};
 
 const NO_PRINTER: &str = "No printer is set up on this computer. Add one in the system's settings.";
 
-/// The window the dialog belongs to; the portal gets by without it.
+/// The window the dialog belongs to. The portal gets by without it, and GPUI 0.2
+/// can't tell which it is on X11.
 #[derive(Clone, Copy)]
 pub struct Owner;
 
