@@ -267,6 +267,7 @@ pub struct Picture {
 }
 
 impl Picture {
+    #[cfg(test)]
     pub fn new(image: &DynamicImage) -> Self {
         Self::from_bgra(to_bgra(image), image.color())
     }

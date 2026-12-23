@@ -249,6 +249,7 @@ pub fn into_tiff(file: Vec<u8>, exif: &[u8]) -> Vec<u8> {
 }
 
 /// The orientation it gives, 1 to 8.
+#[cfg(test)]
 pub fn orientation(exif: &[u8]) -> Option<u8> {
     let tiff = Tiff::new(exif.strip_prefix(b"Exif\0\0").unwrap_or(exif))?;
     let (entries, _) = tiff.directory(tiff.u32(4)? as usize)?;

@@ -306,7 +306,6 @@ mod tests {
     fn a_heic_photo_or_what_is_missing() {
         match Source::from_bytes(include_bytes!("../tests/data/turned.heic").to_vec()) {
             Ok(source) => {
-                eprintln!("decoded HEIC with the system's decoder");
                 assert_eq!((source.format, source.size), (Format::Heic, (48, 64)));
                 let shown = source.whole().unwrap().image().to_rgb8();
                 // Red, green, blue, white, turned right: blue, red above white, green.
@@ -321,7 +320,9 @@ mod tests {
                 assert!(source.exif.is_some());
             }
             Err(err) => {
-                eprintln!("no HEIC decoder here: {err}");
+                // macOS always has one, and the CI machine for Linux.
+                let there = cfg!(target_os = "macos") || std::env::var_os("STILL_HAS_HEIC").is_some();
+                assert!(!there, "{err}");
                 assert!(err.to_string().to_lowercase().contains("install"), "{err}");
             }
         }
