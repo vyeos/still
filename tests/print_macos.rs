@@ -40,11 +40,13 @@ fn main() {
         .output()
         .unwrap();
     assert!(drawn.status.success(), "{drawn:?}");
-    let page = image::open(&png).unwrap().to_rgb8();
+    let page = image::open(&png).unwrap().to_rgba8();
     let (w, h) = page.dimensions();
     assert!(h > w, "the paper stands");
     let is = |x: u32, y: u32, r: bool, b: bool| {
+        // Where nothing is printed there is paper.
         let p = page.get_pixel(x, y).0;
+        let p = if p[3] == 0 { [255; 4] } else { p };
         assert!((p[0] > 150, p[2] > 150) == (r, b), "{x},{y} of {w}x{h}: {p:?}");
     };
     is(w / 2, h / 4, true, false);
