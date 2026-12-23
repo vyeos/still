@@ -6,8 +6,13 @@ use std::time::{Duration, Instant};
 use gpui::*;
 
 use super::crop_mode::{HANDLE_REACH, crop_to_screen, screen_to_image, to_f32};
-use super::{Drag, Viewer};
+use super::keys::{
+    COPY_KEYS, Copy, DELETE_KEYS, DELETE_TO, DeleteFile, OPEN_KEYS, Open, PASTE_KEYS, PRINT_KEYS, Paste, Print,
+    RotateCcw, RotateCw, SAVE_AS_KEYS, SaveAs, ToggleCrop,
+};
+use super::{Drag, Status, Viewer};
 use crate::crop::{self, Handle};
+use crate::family::menu;
 
 impl Viewer {
     pub(crate) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -45,6 +50,38 @@ impl Viewer {
             self.drag = Some(Drag::Pan { from: event.position, start: now.pan });
             cx.notify();
         }
+    }
+
+    /// The right button: what can be done with the image, or without one.
+    pub(crate) fn right_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A crop is finished first.
+        if self.crop.is_some() || self.question.is_some() {
+            return;
+        }
+        self.drag = None;
+        self.info_open = false;
+        let ready = self.ready();
+        let file = self.path.is_some() && !matches!(self.status, Status::Loading);
+        let mut items = Vec::new();
+        if self.doc.is_some() {
+            items.extend([
+                menu::action("Copy", Copy).keys(COPY_KEYS).enabled(ready),
+                menu::action("Print…", Print).keys(PRINT_KEYS).enabled(ready),
+                menu::action("Save as…", SaveAs).keys(SAVE_AS_KEYS).enabled(ready),
+                menu::separator(),
+                menu::action("Rotate right", RotateCw).keys("R").enabled(ready),
+                menu::action("Rotate left", RotateCcw).keys("Shift R").enabled(ready),
+                menu::action("Crop", ToggleCrop).keys("C").enabled(ready),
+                menu::separator(),
+            ]);
+        }
+        items.push(menu::action("Open…", Open).keys(OPEN_KEYS));
+        items.push(menu::action("Paste", Paste).keys(PASTE_KEYS));
+        if self.path.is_some() {
+            items.push(menu::separator());
+            items.push(menu::action(DELETE_TO, DeleteFile).keys(DELETE_KEYS).enabled(file));
+        }
+        menu::show(event.position, items, window, cx);
     }
 
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {

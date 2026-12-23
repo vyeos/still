@@ -49,7 +49,7 @@ pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "Cmd C" } else { "Ctr
 pub const PASTE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" };
 pub const PRINT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd P" } else { "Ctrl P" };
 pub const DELETE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Backspace" } else { "Delete" };
-const DELETE_TO: &str = if cfg!(windows) { "Move to the Recycle Bin" } else { "Move to the Trash" };
+pub const DELETE_TO: &str = if cfg!(windows) { "Move to the Recycle Bin" } else { "Move to the Trash" };
 pub const CLOSE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd W" } else { "Ctrl W" };
 pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
 pub const ZOOM_IN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd =" } else { "Ctrl =" };
