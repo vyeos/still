@@ -9,6 +9,7 @@ use gpui::{prelude::*, *};
 
 use crate::crop::Aspect;
 use crate::document::Turn;
+use crate::family::focus::{control, ring};
 use crate::family::kit::{
     ISLAND_GAP, Kind, TITLEBAR_H, button, chip, divider, dock, group, hint, icon_button, island, mono, tip,
 };
@@ -317,7 +318,7 @@ impl Viewer {
                 )
                 .when(!entry.fresh, |d| d.child(div().w(px(1.)).h(fs(14.)).bg(theme::accent())))
                 .child(div().text_color(theme::text_faint()).child("%")),
-            None => field
+            None => control(field, ring(1., 0.))
                 .border_color(gpui::transparent_black())
                 .text_color(theme::text_muted())
                 .cursor_pointer()
