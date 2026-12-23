@@ -124,6 +124,21 @@ Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: st
 Root: HKA; Subkey: "Software\Classes\.ico\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".ico"; ValueData: ""
 Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ico"; ValueData: "Still.Image"
+Root: HKA; Subkey: "Software\Classes\.apng\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".apng"; ValueData: ""
+Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".apng"; ValueData: "Still.Image"
+Root: HKA; Subkey: "Software\Classes\.avif\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".avif"; ValueData: ""
+Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".avif"; ValueData: "Still.Image"
+Root: HKA; Subkey: "Software\Classes\.heic\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".heic"; ValueData: ""
+Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heic"; ValueData: "Still.Image"
+Root: HKA; Subkey: "Software\Classes\.heif\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".heif"; ValueData: ""
+Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".heif"; ValueData: "Still.Image"
+Root: HKA; Subkey: "Software\Classes\.hif\OpenWithProgids"; ValueType: string; ValueName: "Still.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Applications\still.exe\SupportedTypes"; ValueType: string; ValueName: ".hif"; ValueData: ""
+Root: HKA; Subkey: "Software\Still\Capabilities\FileAssociations"; ValueType: string; ValueName: ".hif"; ValueData: "Still.Image"
 
 ; Win+R "still".
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\still.exe"; ValueType: string; ValueData: "{app}\still.exe"; Flags: uninsdeletekey
