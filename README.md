@@ -22,6 +22,7 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Details | Click the file's name for its path, dimensions, format and size; the crop size shows while cropping |
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Camera details and the color profile stay, and most JPEGs are rotated without any loss. The original goes to the Recycle Bin or Trash the first time. Leaving an edited image or closing the window without saving asks first |
 | Undo and redo | Every rotate, flip and crop, back to the original and forward again, after a save too |
+| Images to PDF | `Ctrl Shift P` puts the images you pick into one PDF, each on an A4 page of its own, in the order of their names. Large photos are made smaller, so a stack of notes stays small enough to send |
 | Copy and print | `Ctrl C` copies the image as shown, `Ctrl P` prints it on one page |
 | Delete | `Delete` moves the file to the Recycle Bin or Trash and shows the next; `Ctrl Z` brings it back |
 | Windows | Opening an image while Still runs shows it at once in a window of the running Still |
@@ -57,6 +58,7 @@ keys in Still, Reel and Leaf.
 | `Ctrl Shift S` | Save as a new file |
 | `Ctrl C` | Copy the image |
 | `Ctrl P` | Print |
+| `Ctrl Shift P` | Several images to one PDF |
 | `Delete` | Move to the Recycle Bin or Trash (⌘ Backspace on macOS too) |
 | Right click | The menu for this image |
 | `F` / `F11` | Full screen (`Esc` leaves it) |

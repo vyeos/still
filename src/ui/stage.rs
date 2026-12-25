@@ -11,7 +11,7 @@ use crate::family::kit::{self, Kind, TITLEBAR_H, button, hint, mono};
 use crate::family::panel::Page;
 use crate::theme;
 use crate::viewer::crop_mode::crop_to_screen;
-use crate::viewer::keys::OPEN_KEYS;
+use crate::viewer::keys::{OPEN_KEYS, PDF_KEYS};
 use crate::viewer::zoom::layout;
 use crate::viewer::{Drag, Status, Viewer};
 
@@ -131,6 +131,9 @@ impl Viewer {
         let open = button("open-file", "Open file", Kind::Primary, true)
             .child(hint(OPEN_KEYS, Kind::Primary))
             .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)));
+        let pdf = button("images-to-pdf", "Images to PDF", Kind::Plain, true)
+            .child(hint(PDF_KEYS, Kind::Plain))
+            .on_click(cx.listener(|this, _, window, cx| this.images_to_pdf(window, cx)));
         let shortcuts = button("show-shortcuts", "Shortcuts", Kind::Plain, true)
             .child(hint("?", Kind::Plain))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(Page::Shortcuts, cx)));
@@ -139,7 +142,7 @@ impl Viewer {
             LOGO,
             "Open an image",
             "Drop one anywhere in this window, or browse for it.",
-            div().flex().gap(px(8.)).child(open).child(shortcuts),
+            div().flex().gap(px(8.)).child(open).child(pdf).child(shortcuts),
             Some(formats.into_any_element()),
         )
     }

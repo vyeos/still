@@ -7,6 +7,7 @@
 //! - [`save`]: writing files, with [`exif`], [`color`] and [`jpeg_turn`]
 //! - [`animation`], [`avif`], [`heic`], [`heif`]: formats with a part of their own
 //! - [`clipboard`], [`print`], [`trash`]: the image, or its file, handed to the system
+//! - [`pdf`]: several images as one PDF, and the page Linux prints
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
 //! - [`theme`]: the look, from the theme file
 //! - [`family`]: what Still shares with Reel and Leaf: the look, the widgets, Settings, updates
@@ -29,6 +30,7 @@ mod family;
 mod heic;
 mod heif;
 mod jpeg_turn;
+mod pdf;
 mod platform;
 mod print;
 mod save;
