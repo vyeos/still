@@ -22,6 +22,12 @@ actions!(
         Redo,
         Save,
         SaveAs,
+        Copy,
+        Paste,
+        Print,
+        ImagesToPdf,
+        DeleteFile,
+        TogglePlaying,
         ToggleCrop,
         ApplyCrop,
         CycleAspect,
@@ -30,6 +36,7 @@ actions!(
         Escape,
         ToggleShortcuts,
         ToggleSettings,
+        CloseWindow,
         Quit,
     ]
 );
@@ -39,6 +46,13 @@ pub const SAVE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd S" } else { "Ctr
 pub const SAVE_AS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift S" } else { "Ctrl Shift S" };
 pub const UNDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Z" } else { "Ctrl Z" };
 pub const REDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift Z" } else { "Ctrl Y" };
+pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "Cmd C" } else { "Ctrl C" };
+pub const PASTE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" };
+pub const PRINT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd P" } else { "Ctrl P" };
+pub const PDF_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift P" } else { "Ctrl Shift P" };
+pub const DELETE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Backspace" } else { "Delete" };
+pub const DELETE_TO: &str = if cfg!(windows) { "Move to the Recycle Bin" } else { "Move to the Trash" };
+pub const CLOSE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd W" } else { "Ctrl W" };
 pub const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") { "Cmd ," } else { "Ctrl ," };
 pub const ZOOM_IN_KEYS: &str = if cfg!(target_os = "macos") { "Cmd =" } else { "Ctrl =" };
 pub const ZOOM_OUT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd -" } else { "Ctrl -" };
@@ -53,8 +67,13 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Left / Right", "Previous / next image"),
             (OPEN_KEYS, "Open file"),
+            (PASTE_KEYS, "Open the copied image"),
             (SAVE_KEYS, "Save over the file"),
             (SAVE_AS_KEYS, "Save as a new file"),
+            (COPY_KEYS, "Copy the image"),
+            (PRINT_KEYS, "Print"),
+            (PDF_KEYS, "Images to one PDF"),
+            (DELETE_KEYS, DELETE_TO),
         ],
     ),
     (
@@ -62,7 +81,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("R / Shift R", "Rotate right / left"),
             ("H / V", "Flip horizontally / vertically"),
-            (UNDO_KEYS, "Undo"),
+            (UNDO_KEYS, "Undo, or bring back a deleted file"),
             (REDO_KEYS, "Redo"),
         ],
     ),
@@ -86,9 +105,12 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             (FIT_KEYS, "Fit to window"),
             (ACTUAL_KEYS, "Actual size"),
             ("Double-click", "Fit / actual size"),
+            ("Space", "Pause / play an animation"),
             ("F / F11", "Full screen"),
             ("?", "Shortcuts"),
             (SETTINGS_KEYS, "Settings"),
+            ("Tab", "Go through the controls"),
+            (CLOSE_KEYS, "Close the window"),
         ],
     ),
 ];
@@ -101,6 +123,8 @@ pub fn shortcuts() -> Shortcuts {
 
 pub fn bind_keys(cx: &mut App) {
     let ctx = Some("Viewer");
+    // These also work while Settings is open; nothing else reaches the image then.
+    let over = Some("Viewer || Settings");
     cx.bind_keys([
         KeyBinding::new("secondary-o", Open, ctx),
         KeyBinding::new("left", Prev, ctx),
@@ -121,17 +145,25 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, ctx),
         KeyBinding::new("secondary-s", Save, ctx),
         KeyBinding::new("secondary-shift-s", SaveAs, ctx),
+        KeyBinding::new("secondary-c", Copy, ctx),
+        KeyBinding::new("secondary-v", Paste, ctx),
+        KeyBinding::new("secondary-p", Print, ctx),
+        KeyBinding::new("secondary-shift-p", ImagesToPdf, ctx),
+        KeyBinding::new("delete", DeleteFile, ctx),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-backspace", DeleteFile, ctx),
+        KeyBinding::new("space", TogglePlaying, ctx),
         KeyBinding::new("c", ToggleCrop, ctx),
         KeyBinding::new("enter", ApplyCrop, Some("Crop")),
         KeyBinding::new("a", CycleAspect, Some("Crop")),
         KeyBinding::new("x", SwapAspect, Some("Crop")),
         KeyBinding::new("f", ToggleFullscreen, ctx),
         KeyBinding::new("f11", ToggleFullscreen, ctx),
-        KeyBinding::new("escape", Escape, ctx),
-        KeyBinding::new("shift-/", ToggleShortcuts, ctx),
-        KeyBinding::new("?", ToggleShortcuts, ctx),
-        KeyBinding::new("secondary-,", ToggleSettings, ctx),
+        KeyBinding::new("escape", Escape, over),
+        KeyBinding::new("shift-/", ToggleShortcuts, over),
+        KeyBinding::new("?", ToggleShortcuts, over),
+        KeyBinding::new("secondary-,", ToggleSettings, over),
         KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-w", Quit, None),
+        KeyBinding::new("secondary-w", CloseWindow, None),
     ]);
 }

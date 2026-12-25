@@ -28,7 +28,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+            libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libheif1 xvfb
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -37,4 +38,12 @@ jobs:
         run: cargo build --locked
 
       - name: Test
-        run: cargo test --locked --bins
+        if: runner.os != 'Linux'
+        run: cargo test --locked --bins --test print_macos
+
+      # With a screen, for the clipboard, and a decoder for HEIC.
+      - name: Test on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test --locked --bins
+        env:
+          STILL_HAS_HEIC: 1

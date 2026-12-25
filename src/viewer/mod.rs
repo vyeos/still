@@ -4,39 +4,51 @@
 //!
 //! - [`keys`]: actions, key bindings and the shortcut list
 //! - [`files`]: opening files and stepping through the folder
-//! - [`edits`]: rotate, flip, crop, undo and redo in the background, saving, and
-//!   asking before unsaved edits are left
+//! - [`edits`]: rotate, flip, crop, undo and redo, shown in the background
+//! - [`saving`]: saving, and asking before unsaved edits are left
+//! - [`ask`]: the questions Still asks, each with its answers
+//! - [`share`]: copy, paste, print, delete
+//! - [`to_pdf`]: several images as one PDF
+//! - [`playing`]: animations
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zooming smoothly around a point
 //! - [`pointer`]: clicks, drags and the wheel
 //! - [`chrome`]: the on-screen message, full-screen controls, Settings and Escape
 
+pub mod ask;
 mod chrome;
 pub mod crop_mode;
 mod edits;
 mod files;
 pub mod keys;
+mod playing;
 mod pointer;
+mod saving;
+mod share;
+mod to_pdf;
 pub mod zoom;
 
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use gpui::*;
-use image::{DynamicImage, ImageFormat};
 
 use crate::crop::{Handle, Rect};
-use crate::document::{Decoded, Edit, Picture};
+use crate::document::{self, Edit, Picture, Pose};
 use crate::family::panel::{Closed, Settings};
+use crate::source::{Cancel, Decoded, Format, Source, Stamp};
+use crate::trash::Trashed;
+use crate::ui::leaving::Leaving;
+use crate::ui::tiles::Tiles;
 
+pub use ask::Question;
 pub use crop_mode::CropState;
-pub use edits::{Job, LeaveAnswer, Leaving};
-pub use files::Nearby;
+pub use files::{Nearby, Prefetched};
 pub use keys::{Quit, bind_keys};
+pub use playing::Playing;
 
 pub enum Status {
     Idle,
@@ -47,48 +59,92 @@ pub enum Status {
 
 /// The image on screen and what is known about its file.
 pub struct Doc {
-    pub path: PathBuf,
-    /// The image as it is on disk, kept from the first edit on (until then
-    /// `picture` is it). Undo falls back to replaying `history` on it.
-    pub original: Option<Arc<DynamicImage>>,
+    /// `None` for a pasted image that was never saved.
+    pub path: Option<PathBuf>,
+    /// The file as it was opened. Edits are made to a copy of its pixels every
+    /// time, so this stays what undo goes back to, before a save and after.
+    pub source: Arc<Source>,
+    /// What is on screen: the source with the edits in `shown`.
     pub picture: Picture,
-    pub history: Vec<Step>,
+    pub shown: Vec<Edit>,
+    /// The edits asked for. `picture` catches up with them in the background
+    /// (see [`Viewer::catch_up`]).
+    pub history: Vec<Edit>,
     /// Edits undone and not replaced by a new one, the next to redo last.
     pub undone: Vec<Edit>,
-    pub format: Option<ImageFormat>,
-    pub bytes: u64,
-    /// When the file was written, as of the decode; `None` once the pixels may
-    /// differ from the file (after saving through a lossy format).
-    pub modified: Option<SystemTime>,
+    /// The edits in the file on disk, as of the last save.
+    pub saved: Vec<Edit>,
+    /// The newest picture with every texture, and the edits in it.
+    whole: Option<(Vec<Edit>, Picture)>,
+    /// Whole pictures from before the last crops, to undo those at once.
+    kept: Vec<(Vec<Edit>, Picture)>,
+    /// The whole picture is wanted, not only enough to show it fitted.
+    want_whole: bool,
+    /// The file as it is on disk now.
+    pub format: Format,
+    pub stamp: Stamp,
+    /// That file is Still's own last save: the one it opened is in the trash.
+    pub own: bool,
+    pub playing: Option<Playing>,
 }
 
 impl Doc {
-    fn new(path: PathBuf, decoded: Decoded) -> Self {
-        let Decoded { picture, format, bytes, modified } = decoded;
-        Self { path, original: None, picture, history: Vec::new(), undone: Vec::new(), format, bytes, modified }
+    fn new(path: Option<PathBuf>, decoded: Decoded) -> Self {
+        let Decoded { source, picture } = decoded;
+        Self {
+            path,
+            shown: Vec::new(),
+            history: Vec::new(),
+            undone: Vec::new(),
+            saved: Vec::new(),
+            whole: (!picture.partial).then(|| (Vec::new(), picture.clone())),
+            kept: Vec::new(),
+            want_whole: false,
+            format: source.format,
+            stamp: source.stamp,
+            own: false,
+            playing: Playing::new(&source),
+            source,
+            picture,
+        }
     }
 
+    /// Whether the image differs from its file: edits that cancel each other
+    /// out don't count, a pasted image without a file does.
     pub fn edited(&self) -> bool {
-        !self.history.is_empty()
+        self.path.is_none()
+            || document::moves(Pose::UPRIGHT, &self.history) != document::moves(Pose::UPRIGHT, &self.saved)
+    }
+
+    /// The frame shown, for an animation.
+    pub fn frame(&self) -> usize {
+        self.playing.as_ref().map_or(0, |p| p.index)
+    }
+
+    /// What it is called: the file's name.
+    pub fn name(&self) -> String {
+        self.path.as_deref().map_or_else(|| PASTED.to_string(), file_name)
     }
 }
 
-/// One edit made to the open image, as undo needs it.
-pub struct Step {
-    pub edit: Edit,
-    /// The image before the edit, for edits that can't be reversed (a crop):
-    /// just the pixels, its display textures are built again on undo. Only
-    /// the most recent few are kept; older ones are rebuilt by replaying.
-    pub before: Option<Arc<DynamicImage>>,
-}
+const PASTED: &str = "Pasted image";
 
 #[derive(Clone, Copy)]
 pub enum Drag {
-    Pan { from: Point<Pixels>, start: (f32, f32) },
+    Pan {
+        from: Point<Pixels>,
+        start: (f32, f32),
+    },
     /// Moving or resizing the crop rectangle.
-    Crop { handle: Handle, start: Rect, from: Point<Pixels> },
+    Crop {
+        handle: Handle,
+        start: Rect,
+        from: Point<Pixels>,
+    },
     /// Drawing a new crop rectangle from a corner, in image pixels.
-    CropNew { anchor: (f32, f32) },
+    CropNew {
+        anchor: (f32, f32),
+    },
 }
 
 pub struct Viewer {
@@ -102,10 +158,17 @@ pub struct Viewer {
     /// The file shown or being opened.
     pub(crate) path: Option<PathBuf>,
     pub(crate) load_gen: usize,
-    pub(crate) _load: Option<Task<()>>,
+    /// The file being opened, while it waits for its turn to be decoded.
+    pub(crate) waiting: Option<PathBuf>,
+    /// Stops the decode of a file that is no longer being opened.
+    pub(crate) loading: Cancel,
+    /// Files being decoded now, wanted or not.
+    pub(crate) decoding: usize,
     pub(crate) _listing: Option<Task<()>>,
-    /// Decoding the shown image in full, when it came from `nearby` at screen size.
-    pub(crate) _upgrade: Option<Task<()>>,
+    /// Looks for changes in the open file's folder.
+    pub(crate) _watch: Option<Task<()>>,
+    /// Until the shown image is decoded in full, when it came at screen size.
+    pub(crate) _dwell: Option<Task<()>>,
     /// The images either side of the open one, decoded ahead so Left / Right is
     /// instant, and kept at screen size.
     pub(crate) nearby: Vec<Nearby>,
@@ -117,13 +180,21 @@ pub struct Viewer {
     pub(crate) awaiting: Option<usize>,
     /// The last step through the folder (`1` or `-1`), decoded ahead first.
     pub(crate) direction: isize,
-    pub(crate) jobs: VecDeque<Job>,
+    /// The picture on screen catching up with the edits.
     pub(crate) running: Option<Task<()>>,
     pub(crate) saving: bool,
-    /// The "save your edits?" dialog, while it is up.
-    pub(crate) leaving: Option<Leaving>,
-    /// Textures no longer shown; freed from the GPU atlas on the next render.
+    /// Save was asked for while another was under way: what comes after it.
+    pub(crate) save_next: Option<Option<saving::Then>>,
+    /// The question on screen, if any.
+    pub(crate) question: Option<Question>,
+    /// Files moved to the trash, the latest last, to bring back.
+    pub(crate) deleted: Vec<Trashed>,
+    /// Textures no longer shown, up to the next render. Then they are `leaving`,
+    /// and freed from the GPU atlas shortly after.
     pub(crate) retired: Vec<Arc<RenderImage>>,
+    pub(crate) leaving: Leaving,
+    /// The parts of a very large image that are in view.
+    pub(crate) tiles: Rc<RefCell<Tiles>>,
 
     /// Device pixels per image pixel; `None` fits the image to the window.
     /// While `glide` is set, this and `pan` are a step on the way.
@@ -169,10 +240,14 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(initial: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let settings = cx.new(|cx| Settings::new(&crate::APP, keys::shortcuts(), cx));
+    pub fn new(initial: Option<Prefetched>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = Settings::shared(&crate::APP, keys::shortcuts, cx);
         let settings_events = [
-            cx.subscribe(&settings, |this, _, _: &Closed, cx| this.close_settings(cx)),
+            cx.subscribe_in(&settings, window, |this, _, closed: &Closed, window, cx| {
+                if closed.window == window.window_handle().window_id() {
+                    this.close_settings(cx);
+                }
+            }),
             // The title bar shows the update button.
             cx.observe(&settings, |_, _, cx| cx.notify()),
         ];
@@ -185,18 +260,24 @@ impl Viewer {
             files: Vec::new(),
             path: None,
             load_gen: 0,
-            _load: None,
+            waiting: None,
+            loading: Cancel::default(),
+            decoding: 0,
             _listing: None,
-            _upgrade: None,
+            _watch: None,
+            _dwell: None,
             nearby: Vec::new(),
             screen: None,
             awaiting: None,
             direction: 1,
-            jobs: VecDeque::new(),
             running: None,
             saving: false,
-            leaving: None,
+            save_next: None,
+            question: None,
+            deleted: Vec::new(),
             retired: Vec::new(),
+            leaving: Leaving::default(),
+            tiles: Rc::default(),
             zoom: None,
             glide: None,
             zoom_entry: None,
@@ -223,10 +304,15 @@ impl Viewer {
             hide_task: None,
             last_poke: Instant::now(),
         };
-        if let Some(path) = initial {
-            viewer.open(path, cx);
+        if let Some(prefetched) = initial {
+            viewer.open_prefetched(prefetched, cx);
         }
         viewer
+    }
+
+    /// Nothing is open or being opened.
+    pub fn empty(&self) -> bool {
+        self.path.is_none() && self.doc.is_none()
     }
 
     /// An image is shown and nothing is loading.

@@ -23,8 +23,8 @@ priority: optional
 maintainer: vyeos
 description: |
   A minimal, fast image viewer.
-  Still shows PNG, JPEG, GIF, WebP, BMP, TIFF and ICO images and draws its
-  interface with GPUI: zoom and pan, rotate, crop (freeform or a fixed aspect
+  Still shows PNG, JPEG, HEIC, AVIF, WebP, GIF, TIFF, BMP and ICO images and
+  draws its interface with GPUI: zoom and pan, rotate, crop (freeform or a fixed aspect
   ratio), the image's dimensions, and keyboard shortcuts for everything.
 homepage: https://github.com/vyeos/still
 license: MIT
@@ -55,7 +55,7 @@ contents:
     file_info:
       mode: 0644
 
-# Still decodes images itself. These are GPUI's run-time libraries.
+# Still decodes images itself, all but HEIC. The others are GPUI's run-time libraries.
 overrides:
   deb:
     depends:
@@ -66,6 +66,9 @@ overrides:
       - libfontconfig1
       - libfreetype6
       - libvulkan1
+    recommends:
+      - libheif1
+      - libheif-plugin-libde265
   rpm:
     depends:
       - libxkbcommon
@@ -75,3 +78,6 @@ overrides:
       - fontconfig
       - freetype
       - vulkan-loader
+    recommends:
+      - libheif
+      - libheif-freeworld

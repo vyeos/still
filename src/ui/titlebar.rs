@@ -47,7 +47,7 @@ impl Viewer {
     /// The file's name. With a file open it is a button that opens its info:
     /// full path, details, Copy path, Show in folder.
     pub(super) fn render_name(&self, cx: &mut Context<Self>) -> Div {
-        let path = self.doc.as_ref().map(|d| d.path.clone());
+        let path = self.doc.as_ref().and_then(|d| d.path.clone());
         let open = self.info_open && path.is_some();
         let name = if self.title.is_empty() { SharedString::from("No file open") } else { self.title.clone() };
         div()

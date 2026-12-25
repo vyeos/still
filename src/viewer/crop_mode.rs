@@ -4,7 +4,6 @@
 use gpui::*;
 
 use super::Viewer;
-use super::edits::Job;
 use crate::crop::{self, Aspect, Rect};
 use crate::document::Edit;
 
@@ -66,6 +65,8 @@ impl Viewer {
         let bounds = self.image_bounds();
         self.crop = Some(CropState { rect: Rect::full(bounds), aspect: Aspect::Free, portrait: bounds.1 > bounds.0 });
         self.crop_hover = None;
+        // It is cut from the whole image.
+        self.need_whole(cx);
         self.glide = None;
         self.zoom = None;
         self.pan = (0., 0.);
@@ -113,6 +114,7 @@ impl Viewer {
 
     pub(crate) fn apply_crop(&mut self, cx: &mut Context<Self>) {
         let Some(crop) = self.crop else { return };
+        // The rectangle is in pixels of the picture shown.
         if self.busy() {
             return;
         }
@@ -123,7 +125,8 @@ impl Viewer {
         if (x, y, w, h) != (0, 0, size.0, size.1) {
             self.glide = None;
             self.zoom = None;
-            self.queue(Job::Apply(Edit::Crop { x, y, w, h }), cx);
+            self.edit(Edit::Crop { x, y, w, h }, cx);
+            self.show_osd(format!("Cropped to {w}×{h}"), cx);
         }
         cx.notify();
     }
