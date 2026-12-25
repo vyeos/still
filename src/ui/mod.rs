@@ -31,8 +31,8 @@ use crate::source::Parts;
 use crate::theme;
 use crate::viewer::Viewer;
 use crate::viewer::keys::{
-    ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, Next, Open, Paste, Prev, Print, Redo,
-    RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, TogglePlaying, ToggleSettings,
+    ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, ImagesToPdf, Next, Open, Paste, Prev,
+    Print, Redo, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, TogglePlaying, ToggleSettings,
     ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::viewer::zoom::EntryKey;
@@ -119,6 +119,7 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_image(cx)))
             .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste_image(window, cx)))
             .on_action(cx.listener(|this, _: &Print, window, cx| this.print(window, cx)))
+            .on_action(cx.listener(|this, _: &ImagesToPdf, window, cx| this.images_to_pdf(window, cx)))
             .on_action(cx.listener(|this, _: &DeleteFile, _, cx| this.delete_file(cx)))
             .on_action(cx.listener(|this, _: &TogglePlaying, _, cx| this.toggle_playing(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))

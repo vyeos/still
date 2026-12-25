@@ -7,8 +7,8 @@ use gpui::*;
 
 use super::crop_mode::{HANDLE_REACH, crop_to_screen, screen_to_image, to_f32};
 use super::keys::{
-    COPY_KEYS, Copy, DELETE_KEYS, DELETE_TO, DeleteFile, OPEN_KEYS, Open, PASTE_KEYS, PRINT_KEYS, Paste, Print,
-    RotateCcw, RotateCw, SAVE_AS_KEYS, SaveAs, ToggleCrop,
+    COPY_KEYS, Copy, DELETE_KEYS, DELETE_TO, DeleteFile, ImagesToPdf, OPEN_KEYS, Open, PASTE_KEYS, PDF_KEYS,
+    PRINT_KEYS, Paste, Print, RotateCcw, RotateCw, SAVE_AS_KEYS, SaveAs, ToggleCrop,
 };
 use super::{Drag, Status, Viewer};
 use crate::crop::{self, Handle};
@@ -77,6 +77,7 @@ impl Viewer {
         }
         items.push(menu::action("Open…", Open).keys(OPEN_KEYS));
         items.push(menu::action("Paste", Paste).keys(PASTE_KEYS));
+        items.push(menu::action("Images to PDF…", ImagesToPdf).keys(PDF_KEYS));
         if self.path.is_some() {
             items.push(menu::separator());
             items.push(menu::action(DELETE_TO, DeleteFile).keys(DELETE_KEYS).enabled(file));

@@ -12,7 +12,8 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUn
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::core::PCWSTR;
 
-use super::{Job, Outcome, fitted};
+use super::{Job, Outcome};
+use crate::pdf::fitted;
 
 /// Rows of the image handed to the printer at a time; some drivers fail on a whole photo.
 const STRIP: usize = 256;

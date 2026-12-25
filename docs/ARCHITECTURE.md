@@ -37,6 +37,7 @@ src/
   animation.rs    the frames of a GIF, WebP or APNG, one after the other
   clipboard.rs    copy and paste
   trash.rs        the Recycle Bin or Trash, and back from it
+  pdf.rs          writing a PDF with an image on each page
   print/          printing, one file per system
   crop.rs         crop rectangle geometry (handles, aspect ratios), pure and tested
   viewer/         state and behaviour, each file adding methods to `Viewer`
@@ -47,6 +48,7 @@ src/
     saving.rs       save and save as, asking before edits are left
     ask.rs          the questions Still asks
     share.rs        copy, paste, print, delete
+    to_pdf.rs       several images as one PDF
     playing.rs      animations
     crop_mode.rs    crop mode and screen/image coordinate conversion
     zoom.rs         layout, zooming smoothly around a point
@@ -308,6 +310,10 @@ module.
   Still's. `tests/print_macos.rs` prints to a file on macOS, where printing needs
   the main thread. The page is the same everywhere: the image as large as it fits, the
   paper turned to match.
+- **Images to PDF** decodes one image at a time (JPEGs no larger than needed) and
+  keeps only the JPEG made of it, at most 2,400 px a side, so memory follows the
+  largest image and not their number. The file is written like any save: whole or
+  not at all, and closing the window waits for it.
 - **Delete** moves the file to the Recycle Bin or Trash, steps on, and `Ctrl Z`
   with no edits to undo brings it back. If there is no trash, Still asks
   before deleting for good.

@@ -8,6 +8,7 @@
 //! - [`saving`]: saving, and asking before unsaved edits are left
 //! - [`ask`]: the questions Still asks, each with its answers
 //! - [`share`]: copy, paste, print, delete
+//! - [`to_pdf`]: several images as one PDF
 //! - [`playing`]: animations
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
 //! - [`zoom`]: where the image sits, zooming smoothly around a point
@@ -24,6 +25,7 @@ mod playing;
 mod pointer;
 mod saving;
 mod share;
+mod to_pdf;
 pub mod zoom;
 
 use std::cell::{Cell, RefCell};

@@ -13,6 +13,7 @@ use anyhow::Result;
 use image::{DynamicImage, RgbImage};
 
 use crate::document::{self, Picture};
+use crate::pdf::on_white;
 
 #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 mod pdf;
@@ -58,13 +59,7 @@ pub fn print_on(job: &Job, printer: &str) -> Result<()> {
 impl Job {
     /// The picture on white paper. Slow for a large one: not for the UI thread.
     pub fn new(title: String, picture: &Picture) -> Job {
-        let (w, h) = picture.size();
-        let level = picture.level_for((FINE * w as f32 / w.max(h).max(1) as f32).min(w as f32));
-        let (w, h) = document::level_size(level);
-        let bytes = level.as_bytes(0).expect("a texture has one frame");
-        let on_white = |c: u8, alpha: u32| ((c as u32 * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
-        let rgb = bytes.as_chunks::<4>().0.iter().flat_map(|&[b, g, r, a]| [r, g, b].map(|c| on_white(c, a as u32)));
-        Job { title, pixels: RgbImage::from_raw(w, h, rgb.collect()).expect("buffer matches its size") }
+        Job { title, pixels: on_white(picture, FINE) }
     }
 
     /// The same turned if it would be larger on a `page` that way.
@@ -76,14 +71,6 @@ impl Job {
         let turned = document::pose_image(&DynamicImage::ImageRgb8(self.pixels.clone()), document::Turn::Left.into());
         std::borrow::Cow::Owned(turned.into_rgb8())
     }
-}
-
-/// Where an image goes in an area, as large as fits and in the middle: x, y, width, height.
-fn fitted(image: (u32, u32), area: (f64, f64)) -> (f64, f64, f64, f64) {
-    let (iw, ih) = (image.0.max(1) as f64, image.1.max(1) as f64);
-    let scale = (area.0 / iw).min(area.1 / ih);
-    let (w, h) = (iw * scale, ih * scale);
-    ((area.0 - w) / 2., (area.1 - h) / 2., w, h)
 }
 
 #[cfg(test)]
@@ -103,11 +90,5 @@ mod tests {
         assert_eq!(job.pixels.get_pixel(5, 3900).0, [255, 255, 255]);
         assert_eq!(job.along((200., 300.)).dimensions(), (20, 4000));
         assert_eq!(job.along((300., 200.)).dimensions(), (4000, 20));
-    }
-
-    #[test]
-    fn it_fills_the_page_without_being_stretched() {
-        assert_eq!(fitted((400, 200), (100., 100.)), (0., 25., 100., 50.));
-        assert_eq!(fitted((10, 20), (100., 100.)), (25., 0., 50., 100.));
     }
 }

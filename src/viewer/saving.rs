@@ -271,7 +271,7 @@ impl Viewer {
 
     /// A save asked for during the last one. Without new edits there is only
     /// what was to follow it.
-    fn save_again(&mut self, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_again(&mut self, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) {
         match then {
             Some(then) => then(self, window, cx),
             None if self.unsaved() => self.save_over_then(window, cx, None),

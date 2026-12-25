@@ -25,6 +25,7 @@ actions!(
         Copy,
         Paste,
         Print,
+        ImagesToPdf,
         DeleteFile,
         TogglePlaying,
         ToggleCrop,
@@ -48,6 +49,7 @@ pub const REDO_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift Z" } else 
 pub const COPY_KEYS: &str = if cfg!(target_os = "macos") { "Cmd C" } else { "Ctrl C" };
 pub const PASTE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd V" } else { "Ctrl V" };
 pub const PRINT_KEYS: &str = if cfg!(target_os = "macos") { "Cmd P" } else { "Ctrl P" };
+pub const PDF_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Shift P" } else { "Ctrl Shift P" };
 pub const DELETE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd Backspace" } else { "Delete" };
 pub const DELETE_TO: &str = if cfg!(windows) { "Move to the Recycle Bin" } else { "Move to the Trash" };
 pub const CLOSE_KEYS: &str = if cfg!(target_os = "macos") { "Cmd W" } else { "Ctrl W" };
@@ -70,6 +72,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             (SAVE_AS_KEYS, "Save as a new file"),
             (COPY_KEYS, "Copy the image"),
             (PRINT_KEYS, "Print"),
+            (PDF_KEYS, "Images to one PDF"),
             (DELETE_KEYS, DELETE_TO),
         ],
     ),
@@ -145,6 +148,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-c", Copy, ctx),
         KeyBinding::new("secondary-v", Paste, ctx),
         KeyBinding::new("secondary-p", Print, ctx),
+        KeyBinding::new("secondary-shift-p", ImagesToPdf, ctx),
         KeyBinding::new("delete", DeleteFile, ctx),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-backspace", DeleteFile, ctx),

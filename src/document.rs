@@ -521,6 +521,11 @@ pub fn siblings(path: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Sorts files by name the way [`siblings`] does.
+pub fn sort_by_name(files: &mut [PathBuf]) {
+    files.sort_by(|a, b| natural_cmp(&name_key(a), &name_key(b)).then_with(|| a.cmp(b)));
+}
+
 /// Where in the sorted `files` a file called `path` would go.
 pub fn place_of(files: &[PathBuf], path: &Path) -> usize {
     let key = name_key(path);
