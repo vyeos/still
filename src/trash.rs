@@ -72,7 +72,7 @@ mod system {
     pub type Place = ();
 
     pub fn delete(path: &Path) -> Result<Place> {
-        trash::delete(path).map_err(plain)
+        apart(|| trash::delete(path)).map_err(plain)
     }
 
     pub fn restore(file: &super::Trashed) -> Result<()> {
@@ -83,10 +83,21 @@ mod system {
             }
             _ => false,
         };
-        let items = list().map_err(plain)?;
+        let items = apart(list).map_err(plain)?;
         // The latest of that name.
         let item = items.into_iter().filter(|i| same(&i.original_path())).max_by_key(|i| i.time_deleted);
-        restore_all([item.context("it isn't there any more")?]).map_err(plain)
+        let item = item.context("it isn't there any more")?;
+        apart(|| restore_all([item])).map_err(plain)
+    }
+
+    /// Runs `work` on a thread of its own. Windows' Recycle Bin wants one that is a
+    /// single-threaded apartment, and GPUI's background threads belong to the other
+    /// kind for good: there it refuses every file.
+    fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+        if !cfg!(windows) {
+            return work();
+        }
+        std::thread::scope(|threads| threads.spawn(work).join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
     fn plain(err: trash::Error) -> anyhow::Error {
@@ -104,10 +115,29 @@ mod system {
 mod tests {
     use super::*;
 
-    /// Through the system's own trash, and back out of it.
     #[test]
     fn there_and_back() {
-        let dir = crate::save::tests::folder("trash");
+        round_trip("trash");
+    }
+
+    /// Still does this on GPUI's background threads, which are Windows' thread pool:
+    /// another kind than the Recycle Bin wants.
+    #[cfg(windows)]
+    #[test]
+    fn there_and_back_from_a_background_thread() {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            round_trip("trash-background");
+            unsafe { CoUninitialize() };
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Through the system's own trash, and back out of it.
+    fn round_trip(folder: &str) {
+        let dir = crate::save::tests::folder(folder);
         let path = dir.join("still test photo.png");
         std::fs::write(&path, b"first").unwrap();
         let first = delete(&path).unwrap();
