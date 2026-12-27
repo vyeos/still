@@ -308,6 +308,7 @@ impl Source {
             Some(scale) => self.jpeg(Some(scale)).or_else(|_| self.whole())?,
             None => self.whole()?,
         };
+        let picture = fit.map_or_else(|| picture.clone(), |fit| picture.fitted(fit));
         Ok(Decoded { source: Arc::new(self), picture })
     }
 

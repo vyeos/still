@@ -107,8 +107,7 @@ impl Viewer {
         self.catch_up(cx);
     }
 
-    /// Decodes the shown image in full, if it isn't yet: for zooming in, a crop,
-    /// or because it is looked at for a while.
+    /// Decodes the shown image in full, if it isn't yet: for zooming in or a crop.
     pub(crate) fn need_whole(&mut self, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.as_mut().filter(|d| !d.want_whole) {
             doc.want_whole = true;
@@ -198,6 +197,7 @@ impl Viewer {
             doc.history = doc.shown.clone();
             doc.undone.clear();
             doc.want_whole = false;
+            doc.no_whole = true;
         }
         self.show_error(format!("Couldn't load the full image. {err}"), cx);
     }
@@ -305,6 +305,40 @@ mod tests {
             doc.set_whole(doc.history.clone(), made);
         }
         assert!(doc.kept.len() <= KEPT);
+    }
+
+    #[test]
+    fn what_is_let_go_of_comes_back_the_same() {
+        let mut doc = doc(false);
+        let fit = (100, 100);
+        assert!(doc.can_shed(fit));
+        let before = doc.picture.clone();
+        let gone = doc.shed(&before.fitted(fit), fit);
+        assert!(!gone.is_empty() && doc.picture.partial && doc.whole.is_none());
+        assert_eq!(document::level_size(&doc.picture.levels[0]).0, 100);
+        // Already as small as it gets.
+        assert!(!doc.can_shed(fit));
+        check(&doc);
+        assert_eq!(doc.route().run().unwrap().image(), before.image());
+        doc.history = vec![RIGHT, CROP];
+        check(&doc);
+    }
+
+    #[test]
+    fn only_what_the_file_has_is_let_go_of() {
+        let fit = (100, 100);
+        let with = |change: fn(&mut Doc)| {
+            let mut doc = doc(false);
+            change(&mut doc);
+            doc.can_shed(fit)
+        };
+        assert!(!with(|d| d.path = None), "a pasted image is nowhere else");
+        assert!(!with(|d| d.history = vec![RIGHT]));
+        assert!(!with(|d| d.undone = vec![CROP]));
+        assert!(!with(|d| d.own = true));
+        assert!(!with(|d| d.format = Format::Heic), "slow to decode again");
+        // The window needs all of it.
+        assert!(!doc(false).can_shed((4000, 3000)));
     }
 
     #[test]

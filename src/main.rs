@@ -58,11 +58,11 @@ pub static APP: family::AppInfo =
 
 /// The window's size at the start, in logical pixels.
 const WINDOW: (f32, f32) = (1120., 740.);
-/// Device pixels the first image is decoded for, before there is a window to
-/// ask: enough for the start window at twice the scale.
-const FIRST_FIT: (u32, u32) = (2 * WINDOW.0 as u32, 2 * WINDOW.1 as u32);
 
 fn main() {
+    // The slowest part of coming up, so it goes first (see patches/README.md).
+    #[cfg(windows)]
+    gpui::start_graphics();
     family::free_large_buffers_at_once();
 
     // Images opened while Still runs go to the one running.
@@ -72,7 +72,7 @@ fn main() {
         return;
     }
     // Decoding starts before anything else: the window takes a while to come up.
-    let first = launch.paths.first().map(|path| Prefetched::start(path.clone(), FIRST_FIT));
+    let first = launch.paths.first().map(|path| Prefetched::start(path.clone(), viewer::first_fit(WINDOW)));
 
     let app = Application::new().with_assets(Assets);
 
@@ -167,7 +167,7 @@ fn show(path: Option<PathBuf>, prefetched: Option<Prefetched>, cx: &mut App) {
         window_decorations: Some(WindowDecorations::Server),
         ..Default::default()
     };
-    let initial = prefetched.or_else(|| path.map(|path| Prefetched::start(path, FIRST_FIT)));
+    let initial = prefetched.or_else(|| path.map(|path| Prefetched::start(path, viewer::first_fit(WINDOW))));
     let opened = cx.open_window(options, |window, cx| {
         let view = cx.new(|cx| Viewer::new(initial, window, cx));
         let focus = view.read(cx).focus_handle.clone();

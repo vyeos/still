@@ -7,11 +7,11 @@
 //! no longer a neighbour is dropped, which bounds the memory to two images.
 //!
 //! A neighbour is kept at screen size: only the display textures that showing
-//! it fitted needs (see [`Picture::trimmed`]), about 15 MB for any photo on a
+//! it fitted needs (see [`Picture::trimmed`]), about 10 MB for any photo on a
 //! 2560×1440 screen instead of about 200 MB for a 24 MP one. A JPEG is even
 //! decoded at a fraction of its size. Stepping onto it shows it at once from
-//! those; the whole image follows once the user stays on it for a moment
-//! ([`DWELL`]), or needs it (see [`Viewer::need_whole`]).
+//! those; the whole image follows when it is needed, to zoom in or crop (see
+//! [`Viewer::need_whole`]), and is let go of again a while after ([`REST`]).
 //!
 //! A decode can't be stopped half way, so [`DECODES`] at most run at once: with
 //! the arrow key held, the ones for images already passed would otherwise pile
@@ -39,8 +39,9 @@ const AHEAD_MAX_PIXELS: u64 = 36_000_000;
 /// for a file they have passed since.
 const DECODES: usize = 2;
 
-/// How long an image is looked at before it is decoded in full.
-const DWELL: Duration = Duration::from_millis(400);
+/// How long the whole image is kept once it is shown fitted again: zooming back
+/// in right away shouldn't have to wait for another decode.
+const REST: Duration = Duration::from_secs(5);
 
 /// How often the open file's folder is looked at for new and removed images.
 const WATCH: Duration = Duration::from_secs(2);
@@ -143,7 +144,7 @@ impl Viewer {
         self.load_gen += 1;
         self.awaiting = None;
         self.waiting = None;
-        self._dwell = None;
+        self._rest = None;
         self.loading.cancel();
     }
 
@@ -192,13 +193,9 @@ impl Viewer {
     fn finish_load(&mut self, path: PathBuf, result: Result<Decoded>, cx: &mut Context<Self>) {
         match result {
             Ok(decoded) => {
-                let (partial, cut_short, parts) =
-                    (decoded.picture.partial, decoded.source.cut_short, decoded.source.parts);
+                let (cut_short, parts) = (decoded.source.cut_short, decoded.source.parts);
                 self.set_doc(Some(Doc::new(Some(path), decoded)));
                 self.status = Status::Ready;
-                if partial {
-                    self.dwell(cx);
-                }
                 if cut_short {
                     self.show_error("This file is cut short: the end of the picture is missing.", cx);
                 } else if let Parts::Pages(pages) = parts {
@@ -214,12 +211,39 @@ impl Viewer {
         cx.notify();
     }
 
-    /// Decodes the shown image in full once it has been looked at for a moment.
-    fn dwell(&mut self, cx: &mut Context<Self>) {
-        self._dwell = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DWELL).await;
-            this.update(cx, |viewer, cx| viewer.need_whole(cx)).ok();
-        }));
+    /// Lets go of the whole image once it has been shown fitted for a while: a
+    /// 50 MP photo takes 250 MB, a copy that fills the window about 12.
+    /// Called every frame.
+    pub(crate) fn rest_whole(&mut self, cx: &mut Context<Self>) {
+        if !self.whole_idle() {
+            self._rest = None;
+        } else if self._rest.is_none() {
+            self._rest = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REST).await;
+                let now = this.update(cx, |viewer, _| Some((viewer.doc.as_ref()?.picture.clone(), viewer.screen?)));
+                let Ok(Some((picture, fit))) = now else { return };
+                // Of the right size already, unless the window's changed.
+                let fitted = cx.background_executor().spawn(async move { picture.fitted(fit) }).await;
+                this.update(cx, |viewer, cx| {
+                    viewer._rest = None;
+                    if viewer.whole_idle()
+                        && viewer.screen == Some(fit)
+                        && let Some(doc) = viewer.doc.as_mut().filter(|doc| doc.picture.same(&fitted))
+                    {
+                        viewer.retired.extend(doc.shed(&fitted, fit));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }));
+        }
+    }
+
+    /// Nothing under way needs more of the image than showing it fitted does.
+    fn whole_idle(&self) -> bool {
+        let fitted = self.zoom.is_none() && self.glide.is_none() && self.zoom_entry.is_none();
+        let quiet = self.crop.is_none() && self.running.is_none() && !self.saving && self.ready();
+        fitted && quiet && self.doc.as_ref().zip(self.screen).is_some_and(|(doc, fit)| doc.can_shed(fit))
     }
 
     fn set_doc(&mut self, doc: Option<Doc>) {
@@ -241,8 +265,7 @@ impl Viewer {
     fn keep_outgoing(&mut self, next: &Path) {
         let Some(doc) = self.doc.as_ref() else { return };
         let Some(path) = doc.path.clone().filter(|p| p != next && self.path.as_ref() == Some(p)) else { return };
-        let as_opened = doc.shown.is_empty() && doc.history.is_empty() && doc.saved.is_empty() && !doc.own;
-        if !as_opened || doc.playing.is_some() || !matches!(self.status, Status::Ready) {
+        if !doc.as_opened() || doc.playing.is_some() || !matches!(self.status, Status::Ready) {
             return;
         }
         if self.nearby.iter().any(|n| n.path == path) {

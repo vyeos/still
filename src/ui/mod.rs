@@ -29,7 +29,7 @@ use crate::family::kit;
 use crate::family::panel::Page;
 use crate::source::Parts;
 use crate::theme;
-use crate::viewer::Viewer;
+use crate::viewer::{Doc, Viewer};
 use crate::viewer::keys::{
     ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, ImagesToPdf, Next, Open, Paste, Prev,
     Print, Redo, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, TogglePlaying, ToggleSettings,
@@ -180,6 +180,21 @@ impl Viewer {
         if self.advance_glide(window) {
             window.request_animation_frame();
         }
+        // Nothing drawn for a second: what images are sent to the graphics card
+        // through can go (see patches/README.md).
+        #[cfg(windows)]
+        {
+            self._still = Some(cx.spawn(async move |_, cx| {
+                let mut wait = 1000;
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+                    if !gpui::release_upload_memory() {
+                        break;
+                    }
+                    wait = 100;
+                }
+            }));
+        }
         // Textures that were replaced are no longer in the scene being built: free
         // their GPU memory, once that is safe (leaving.rs).
         if self.doc.is_none() {
@@ -198,20 +213,21 @@ impl Viewer {
                 });
             });
         }
-        let (size, scale) = (window.viewport_size(), window.scale_factor());
-        let device = |side: Pixels| (f32::from(side) * scale).ceil() as u32;
-        self.screen = Some((device(size.width), device(size.height))).filter(|&(w, h)| w > 0 && h > 0);
+        let scale = window.scale_factor();
+        // Cropping leaves the image less room, for a moment.
+        if self.crop.is_none() && self.stage.get().size.width > px(0.) {
+            let (size, device) = (self.free_area().size, |side: Pixels| (f32::from(side) * scale - 0.01).ceil() as u32);
+            self.screen = Some((device(size.width), device(size.height))).filter(|&(w, h)| w > 0 && h > 0);
+        }
 
         self.play_on(cx);
         // Shown larger than what was decoded: zoomed in, or in a larger window.
         let shown = self.layout_now(window).map_or(0., |l| f32::from(l.rect.size.width) * scale);
-        if self
-            .doc
-            .as_ref()
-            .is_some_and(|d| d.picture.partial && document::level_size(&d.picture.levels[0]).0 as f32 + 1. < shown)
-        {
+        let too_small = |d: &Doc| d.picture.partial && document::level_size(&d.picture.levels[0]).0 as f32 + 1. < shown;
+        if self.doc.as_ref().is_some_and(|d| too_small(d) && !d.no_whole) {
             self.need_whole(cx);
         }
+        self.rest_whole(cx);
 
         let fullscreen = window.is_fullscreen();
         if fullscreen != self.fullscreen {

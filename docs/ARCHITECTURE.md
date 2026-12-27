@@ -93,9 +93,9 @@ read them; only `viewer/` changes them.
    shows), so stepping through a folder never flashes empty.
    - A **JPEG** is decoded by zune-jpeg, which can work out a picture at 1/8
      to 1/2 of its size directly. That is what is shown first when it fills
-     the window. The rest follows after 400 ms on the image
-     (`Viewer::need_whole`), or when zooming in or cropping asks for it.
-     Above half size that would take longer than decoding all of it.
+     the window. The rest follows when zooming in or cropping asks for it
+     (`Viewer::need_whole`). Above half size that would take longer than
+     decoding all of it.
    - **AVIF** is decoded in Rust by rav1d. **HEIC** needs a decoder the system
      has, because its codec is patented: WIC on Windows, ImageIO on macOS,
      libheif on Linux, loaded only when a HEIC file is opened. If it is
@@ -132,6 +132,14 @@ read them; only `viewer/` changes them.
    memory (`ui/leaving.rs`). Not at once: a key press draws without presenting,
    so its upload can still be waiting, and on Linux GPUI 0.2 panics when a
    texture goes before its upload.
+6. **Let go.** An image is shown from a copy of exactly the size it has in the
+   window, each of its pixels one of the screen's (`Picture::fitted`). Once it
+   has been fitted for 5 seconds, the larger textures, which only zooming in
+   needs, go (`Viewer::rest_whole`): of a 50 MP photo's 250 MB, all but about
+   10. They come back from the file. Not for an image with
+   edits, a pasted one, or AVIF and HEIC, which are slow to decode again. And
+   once nothing was drawn for a second, Windows gets back the memory that
+   sending images to the graphics card took (`patches/README.md`).
 
 **Leaf** does it differently because a PDF page is vector and a document
 can have thousands of pages. It renders on demand: the visible pages (plus two
@@ -159,14 +167,14 @@ Left and Right should feel instant, so Still decodes ahead
   next one in the direction of travel first, then the one behind, one at a
   time and only when nothing else is being decoded.
 - A neighbour is kept at screen size (`Picture::trimmed`): only the
-  textures that showing it fitted in the window needs, about 15 MB on a
+  textures that showing it fitted in the window needs, about 10 MB on a
   2560×1440 screen however large the photo, instead of about 200 MB for a
   24 MP one. The window's size in device pixels is noted each frame
   (`Viewer::screen`). The file's bytes aren't kept either, only what was
   learned from them.
 - Stepping onto a neighbour that is ready shows it immediately, with no
   decode, from those textures; like any image shown at screen size it is
-  decoded in full once it is looked at for a moment. Stepping onto one still
+  decoded in full when that is needed. Stepping onto one still
   decoding takes over that decode (`Viewer::awaiting`).
 - The image being left is kept as a neighbour if it is unedited and still
   matches its file. Once it is off screen it is cut down to screen size, the
@@ -372,8 +380,8 @@ itself in as `family::AppInfo` (`main.rs`).
   ticks after the render that leaves them out, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
 - **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
-- **Memory has a stated bound.** Still: two neighbours at screen size, two
-  decodes at once, and 512 MB for the images from before the two latest crops. Leaf: 192 MB of rendered
+- **Memory has a stated bound.** Still: the open image, in full only while it
+  is zoomed in or edited, two neighbours at screen size, two decodes at once, and 512 MB for the images from before the two latest crops. Leaf: 192 MB of rendered
   pages, 80 thumbnails, character boxes for 8 pages, and little for tabs in
   the background. Reel: a couple of frames; one that never reached the
   screen is freed as soon as it is replaced.

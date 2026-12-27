@@ -49,6 +49,7 @@ pub use crop_mode::CropState;
 pub use files::{Nearby, Prefetched};
 pub use keys::{Quit, bind_keys};
 pub use playing::Playing;
+pub use zoom::first_fit;
 
 pub enum Status {
     Idle,
@@ -80,6 +81,8 @@ pub struct Doc {
     kept: Vec<(Vec<Edit>, Picture)>,
     /// The whole picture is wanted, not only enough to show it fitted.
     want_whole: bool,
+    /// It couldn't be decoded in full: the file is gone, or changed.
+    pub(crate) no_whole: bool,
     /// The file as it is on disk now.
     pub format: Format,
     pub stamp: Stamp,
@@ -100,6 +103,7 @@ impl Doc {
             whole: (!picture.partial).then(|| (Vec::new(), picture.clone())),
             kept: Vec::new(),
             want_whole: false,
+            no_whole: false,
             format: source.format,
             stamp: source.stamp,
             own: false,
@@ -114,6 +118,34 @@ impl Doc {
     pub fn edited(&self) -> bool {
         self.path.is_none()
             || document::moves(Pose::UPRIGHT, &self.history) != document::moves(Pose::UPRIGHT, &self.saved)
+    }
+
+    /// Nothing was ever done to it: it is what its file holds.
+    fn as_opened(&self) -> bool {
+        self.shown.is_empty() && self.history.is_empty() && self.saved.is_empty() && !self.own
+    }
+
+    /// Whether there are textures that showing it fitted into `fit` doesn't
+    /// need, and they can go: the file has them, and is quick to decode again.
+    fn can_shed(&self, fit: (u32, u32)) -> bool {
+        let quick = !matches!(self.format, Format::Avif | Format::Heic);
+        quick
+            && self.path.is_some()
+            && self.as_opened()
+            && self.undone.is_empty()
+            && self.playing.is_none()
+            && self.picture.too_much_for(fit)
+    }
+
+    /// Lets go of them: `fitted` is the picture made for `fit`. Returns the ones
+    /// that may have been on screen, to be freed.
+    fn shed(&mut self, fitted: &Picture, fit: (u32, u32)) -> Vec<Arc<RenderImage>> {
+        let (picture, gone) = fitted.trimmed(fit);
+        self.picture = picture;
+        self.whole = None;
+        self.kept.clear();
+        self.want_whole = false;
+        gone
     }
 
     /// The frame shown, for an animation.
@@ -167,8 +199,11 @@ pub struct Viewer {
     pub(crate) _listing: Option<Task<()>>,
     /// Looks for changes in the open file's folder.
     pub(crate) _watch: Option<Task<()>>,
-    /// Until the shown image is decoded in full, when it came at screen size.
-    pub(crate) _dwell: Option<Task<()>>,
+    /// Until the whole image is let go of, once only its fitted view is needed.
+    pub(crate) _rest: Option<Task<()>>,
+    /// Until nothing was drawn for a while (see `prepare_frame`).
+    #[cfg(windows)]
+    pub(crate) _still: Option<Task<()>>,
     /// The images either side of the open one, decoded ahead so Left / Right is
     /// instant, and kept at screen size.
     pub(crate) nearby: Vec<Nearby>,
@@ -265,7 +300,9 @@ impl Viewer {
             decoding: 0,
             _listing: None,
             _watch: None,
-            _dwell: None,
+            _rest: None,
+            #[cfg(windows)]
+            _still: None,
             nearby: Vec::new(),
             screen: None,
             awaiting: None,

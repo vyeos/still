@@ -44,6 +44,7 @@ windows = { version = "0.61", features = [
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
 ] }
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
@@ -88,4 +89,5 @@ opt-level = 2
 # See patches/README.md.
 [patch.crates-io]
 avif-decode = { path = "patches/avif-decode" }
+gpui = { path = "patches/gpui" }
 xattr = { path = "patches/xattr" }

@@ -284,19 +284,54 @@ impl Picture {
         Self { size, partial: true, ..Self::from_bgra(bgra, color) }
     }
 
+    /// The picture with a texture of exactly the size it has when fitted into
+    /// `fit` (device pixels): each of its pixels is one of the screen's, which
+    /// is as sharp as it gets, and a larger one needn't go to the graphics card.
+    /// Takes a few milliseconds; unchanged if there is one already, or if
+    /// nothing larger is there to make it from.
+    pub fn fitted(&self, fit: (u32, u32)) -> Picture {
+        let (w, h) = fitted_size(self.size, fit);
+        let Some(from) = self.larger_than(w) else { return self.clone() };
+        let level = &self.levels[from];
+        let bytes = level.as_bytes(0).expect("a texture has one frame");
+        let resized = resize(bytes, level_size(level), (w, h), !self.color.has_alpha());
+        let mut levels = self.levels.clone();
+        levels.insert(from + 1, to_texture(resized));
+        Picture { levels, ..self.clone() }
+    }
+
+    /// The texture to make one `width` wide from, if there is none of that
+    /// width: the smallest larger one.
+    fn larger_than(&self, width: u32) -> Option<usize> {
+        let from = self.levels.iter().rposition(|level| level_size(level).0 >= width)?;
+        (level_size(&self.levels[from]).0 > width).then_some(from)
+    }
+
     /// The picture with only what showing it fitted into `fit` (device
     /// pixels) needs: the smallest texture at least as wide as it appears
-    /// there, and those below it. The larger textures are let go, and returned
-    /// so ones already uploaded can be freed. Unchanged if it would need the
-    /// full-size texture anyway.
+    /// there, and smaller ones for a smaller window. The others are let go, and
+    /// returned so ones already uploaded can be freed. Unchanged if it would
+    /// need the full-size texture anyway.
     pub fn trimmed(&self, fit: (u32, u32)) -> (Picture, Vec<Arc<RenderImage>>) {
-        let shown = shown_width(self.size, fit);
-        let first = self.levels.iter().rposition(|level| level.size(0).width.0 as f32 >= shown).unwrap_or(0);
+        let shown = fitted_size(self.size, fit).0;
+        let first = self.levels.iter().rposition(|level| level_size(level).0 >= shown).unwrap_or(0);
         if first == 0 {
             return (self.clone(), Vec::new());
         }
-        let picture = Picture { levels: self.levels[first..].to_vec(), partial: true, ..self.clone() };
-        (picture, self.levels[..first].to_vec())
+        // One hardly smaller than the first is no use. The last always stays: see `same`.
+        let (width, last) = (level_size(&self.levels[first]).0, self.levels.len() - 1);
+        let (mut levels, mut gone) = (Vec::new(), self.levels[..first].to_vec());
+        for (i, level) in self.levels.iter().enumerate().skip(first) {
+            let useful = i == first || i == last || level_size(level).0 * 4 <= width * 3;
+            if useful { levels.push(level.clone()) } else { gone.push(level.clone()) }
+        }
+        (Picture { levels, partial: true, ..self.clone() }, gone)
+    }
+
+    /// Whether showing it fitted into `fit` could do with less than is here.
+    pub fn too_much_for(&self, fit: (u32, u32)) -> bool {
+        let shown = fitted_size(self.size, fit).0;
+        level_size(&self.levels[0]).0 > shown
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -370,6 +405,16 @@ impl Picture {
 /// How wide an image of `size` is when it is fitted into `fit`.
 pub fn shown_width(size: (u32, u32), fit: (u32, u32)) -> f32 {
     (fit.0 as f32).min(fit.1 as f32 * size.0 as f32 / size.1.max(1) as f32)
+}
+
+/// The device pixels an image of `size` covers when it is fitted into `fit`,
+/// which never enlarges it.
+fn fitted_size(size: (u32, u32), fit: (u32, u32)) -> (u32, u32) {
+    let w = shown_width(size, fit).min(size.0 as f32);
+    let h = w * size.1 as f32 / size.0.max(1) as f32;
+    // A hair over a whole number is only rounding.
+    let whole = |side: f32| ((side - 0.01).ceil() as u32).max(1);
+    (whole(w), whole(h))
 }
 
 pub fn level_size(level: &RenderImage) -> (u32, u32) {
@@ -493,6 +538,67 @@ fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
         }
     });
     RgbaImage::from_raw(w as u32, h as u32, out).expect("buffer matches its size")
+}
+
+/// The pixels at another, smaller size, each the mean of the ones it covers
+/// weighted by a Catmull-Rom curve, which keeps edges crisp. 4 channels with
+/// alpha last; `opaque` when every alpha is 255.
+fn resize(src: &[u8], (sw, sh): (u32, u32), (w, h): (u32, u32), opaque: bool) -> RgbaImage {
+    /// For each new pixel along a side: the first old one it takes from, and the
+    /// weight of that one and those after it.
+    fn weights(from: u32, to: u32) -> Vec<(usize, Vec<f32>)> {
+        let scale = from as f32 / to as f32;
+        let wide = scale.max(1.);
+        let curve = |x: f32| match x.abs() {
+            x if x < 1. => (1.5 * x - 2.5) * x * x + 1.,
+            x if x < 2. => ((-0.5 * x + 2.5) * x - 4.) * x + 2.,
+            _ => 0.,
+        };
+        let one = |i: u32| {
+            let center = (i as f32 + 0.5) * scale - 0.5;
+            let first = (center - 2. * wide).ceil().max(0.) as usize;
+            let last = ((center + 2. * wide).floor() as usize).min(from as usize - 1);
+            let mut weights: Vec<f32> = (first..=last).map(|at| curve((at as f32 - center) / wide)).collect();
+            let sum: f32 = weights.iter().sum();
+            weights.iter_mut().for_each(|w| *w /= sum);
+            (first, weights)
+        };
+        (0..to).map(one).collect()
+    }
+    let (across, down) = (weights(sw, w), weights(sh, h));
+    let stride = sw as usize * 4;
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    out.par_chunks_mut(w as usize * 4).zip(&down).for_each_init(
+        || vec![0f32; stride],
+        |row, (dst, (first, weights))| {
+            row.fill(0.);
+            for (src, weight) in src[first * stride..].chunks_exact(stride).zip(weights) {
+                if opaque {
+                    row.iter_mut().zip(src).for_each(|(sum, s)| *sum += *s as f32 * weight);
+                } else {
+                    // A see-through pixel's color counts for less.
+                    for (sum, s) in row.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                        let alpha = s[3] as f32 * weight;
+                        (0..3).for_each(|c| sum[c] += s[c] as f32 * alpha / 255.);
+                        sum[3] += alpha;
+                    }
+                }
+            }
+            for (dst, (first, weights)) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&across) {
+                let mut sum = [0f32; 4];
+                for (pixel, weight) in row.as_chunks::<4>().0[*first..].iter().zip(weights) {
+                    sum.iter_mut().zip(pixel).for_each(|(sum, s)| *sum += s * weight);
+                }
+                if !opaque && sum[3] > 0. {
+                    let alpha = 255. / sum[3];
+                    sum[..3].iter_mut().for_each(|s| *s *= alpha);
+                }
+                // `as` keeps what is out of range at 0 and 255.
+                *dst = sum.map(|s| (s + 0.5) as u8);
+            }
+        },
+    );
+    RgbaImage::from_raw(w, h, out).expect("buffer matches its size")
 }
 
 /// GPUI textures are BGRA with straight alpha; `bgra` already is.
@@ -767,6 +873,39 @@ mod tests {
         let (whole, dropped) = picture.trimmed((1000, 1000));
         assert!(!whole.partial && dropped.is_empty());
         assert_eq!(widths(&whole), [400, 200, 100]);
+    }
+
+    #[test]
+    fn a_fitted_picture_is_exactly_as_large_as_it_shows() {
+        let picture = Picture::new(&picture_of(400, 200));
+        let widths = |p: &Picture| p.levels.iter().map(|l| level_size(l).0).collect::<Vec<_>>();
+        let fitted = picture.fitted((151, 1000));
+        assert_eq!((widths(&fitted), fitted.partial), (vec![400, 200, 151, 100], false));
+        // Half of 151 is 75.5: sides are rounded up, as GPUI does.
+        assert_eq!(level_size(fitted.level_for(150.6)), (151, 76));
+        assert_eq!(fitted.image(), picture.image());
+        // Not made twice, and never larger than the image.
+        assert_eq!(widths(&fitted.fitted((151, 1000))), widths(&fitted));
+        assert_eq!(widths(&picture.fitted((900, 900))), widths(&picture));
+        let (trimmed, gone) = fitted.trimmed((151, 1000));
+        assert_eq!((widths(&trimmed), gone.len()), (vec![151, 100], 2));
+        assert!(trimmed.same(&picture) && fitted.too_much_for((151, 1000)) && !trimmed.too_much_for((151, 1000)));
+        // One hardly smaller than what is shown goes too, but never the last.
+        let (trimmed, gone) = picture.fitted((210, 1000)).trimmed((210, 1000));
+        assert_eq!((widths(&trimmed), gone.len()), (vec![210, 100], 2));
+    }
+
+    #[test]
+    fn resizing_keeps_colors_and_edges() {
+        let plain = |px: [u8; 4]| RgbaImage::from_pixel(97, 61, image::Rgba(px));
+        let same = |a: &RgbaImage, px: [u8; 4]| a.pixels().all(|p| p.0.iter().zip(px).all(|(a, b)| a.abs_diff(b) <= 1));
+        assert!(same(&resize(&plain([10, 200, 90, 255]), (97, 61), (53, 34), true), [10, 200, 90, 255]));
+        assert!(same(&resize(&plain([10, 200, 90, 40]), (97, 61), (53, 34), false), [10, 200, 90, 40]));
+        // What is see-through leaves no fringe of its own color.
+        let half = RgbaImage::from_fn(100, 10, |x, _| image::Rgba(if x < 50 { [255, 0, 0, 0] } else { [0, 0, 250, 255] }));
+        let small = resize(&half, (100, 10), (30, 3), false);
+        assert!(small.pixels().filter(|p| p[3] > 0).all(|p| p[0] == 0 && p[2] >= 249), "{small:?}");
+        assert_eq!((small.get_pixel(5, 1)[3], small.get_pixel(25, 1)[3]), (0, 255));
     }
 
     #[test]

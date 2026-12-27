@@ -11,7 +11,7 @@ use gpui::*;
 
 use super::Viewer;
 use super::crop_mode::CROP_INSET;
-use crate::family::kit::{ISLAND_GAP, TITLEBAR_H, dock_room};
+use crate::family::kit::{BAR_H, ISLAND_GAP, TITLEBAR_H, dock_room};
 use crate::theme;
 
 /// The zoom range, in device pixels per image pixel. An image that fits the
@@ -121,6 +121,27 @@ impl Clear {
             size(px((w - 2. * self.margin).max(1.)), px((h - self.top - bottom - 2. * self.margin).max(1.))),
         )
     }
+}
+
+/// The device pixels a fitted image gets in a new window of `window` logical
+/// pixels, for decoding the first one before there is a window to ask. Off for
+/// a theme of its own or another screen, it is only made again.
+pub fn first_fit(window: (f32, f32)) -> (u32, u32) {
+    #[cfg(windows)]
+    let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as f32 / 96.;
+    #[cfg(not(windows))]
+    let scale = 2.;
+    let bars = TITLEBAR_H + if theme::islands() { 0. } else { BAR_H };
+    let stage = Bounds::new(Point::default(), size(px(window.0), px(window.1 - bars)));
+    let free = resting(theme::islands()).area(stage, Bounds::default()).size;
+    let device = |side: Pixels| (f32::from(side) * scale).ceil() as u32;
+    (device(free.width), device(free.height))
+}
+
+/// What a fitted image keeps clear of in a window, with or without islands.
+fn resting(islands: bool) -> Clear {
+    let island = (dock_room() - ISLAND_GAP).max(0.);
+    Clear { margin: if islands { ISLAND_GAP } else { 0. }, top: 0., bottom: islands.then_some(island) }
 }
 
 /// `area` is the free part of the stage, see [`Clear`].
@@ -258,7 +279,8 @@ impl Viewer {
         Some(layout(self.free_area(), doc.picture.size(), self.view(), window.scale_factor()))
     }
 
-    fn free_area(&self) -> Bounds<Pixels> {
+    /// Where a fitted image goes.
+    pub(crate) fn free_area(&self) -> Bounds<Pixels> {
         self.clear().area(self.stage.get(), self.dock.get())
     }
 
