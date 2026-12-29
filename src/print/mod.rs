@@ -41,7 +41,8 @@ pub enum Outcome {
     Sent,
     Cancelled,
     /// There is no system dialog to ask with: these printers are there, the usual
-    /// one first. Printing starts with [`print_on`].
+    /// one first. Printing starts with [`print_on`]. Only on Linux.
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     Choose(Vec<String>),
 }
 

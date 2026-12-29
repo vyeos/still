@@ -11,7 +11,7 @@ use std::sync::Arc;
 use gpui::*;
 
 use super::ask::{Question, Role};
-use super::{Viewer, file_name};
+use super::{Viewer, file_name, short_name};
 use crate::document::Edit;
 use crate::save::{self, Refused, Replace};
 use crate::source::{Format, Parts, Source, Stamp};
@@ -61,7 +61,7 @@ impl Viewer {
             std::rc::Rc::new(std::cell::Cell::new(Some(Box::new(then))));
         let (over, new, away) = (then.clone(), then.clone(), then);
         let title = match doc.path {
-            Some(_) => format!("Save your edits to {}?", doc.name()),
+            Some(_) => format!("Save your edits to {}?", short_name(&doc.name())),
             None => "Save the pasted image?".to_string(),
         };
         let text = match doc.path {
@@ -291,7 +291,7 @@ impl Viewer {
                 write.replace.expected = None;
                 write.replace.for_good = false;
                 Question::new(
-                    format!("Replace {name}?"),
+                    format!("Replace {}?", short_name(&name)),
                     format!(
                         "Another program changed it since you opened it here. That version would go to the {}.",
                         trash::NAME
@@ -301,7 +301,7 @@ impl Viewer {
             _ => {
                 write.replace.for_good = true;
                 Question::new(
-                    format!("Replace {name} for good?"),
+                    format!("Replace {} for good?", short_name(&name)),
                     format!("{refused} The file as it was would be gone. Save as a new file to keep both."),
                 )
             }

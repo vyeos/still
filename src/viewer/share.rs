@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::*;
 
 use super::ask::{Question, Role};
-use super::{Viewer, file_name};
+use super::{Viewer, file_name, short_name};
 use crate::clipboard::{self, Pasted};
 use crate::print::{self, Job, Outcome, Owner};
 use crate::source::{Decoded, Source};
@@ -117,7 +117,7 @@ impl Viewer {
         };
         if self.unsaved() {
             let question = Question::new(
-                format!("Delete {}?", file_name(&path)),
+                format!("Delete {}?", short_name(&file_name(&path))),
                 format!("The file goes to the {}. Your edits aren't saved, and are lost.", trash::NAME),
             )
             .answer(Role::Loses, "Delete", move |viewer, _, cx| viewer.send_to_trash(path, cx));
@@ -146,7 +146,7 @@ impl Viewer {
                 }
                 Err(err) => {
                     let question = Question::new(
-                        format!("Delete {} for good?", file_name(&path)),
+                        format!("Delete {} for good?", short_name(&file_name(&path))),
                         format!("{err} It can't be brought back."),
                     )
                     .answer(Role::Loses, "Delete for good", move |viewer, _, cx| {

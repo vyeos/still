@@ -357,6 +357,34 @@ impl Viewer {
     }
 }
 
+/// A name for a headline: the middle of a long one left out, since its start and
+/// its end are what tell files apart.
+pub(crate) fn short_name(name: &str) -> String {
+    const START: usize = 24;
+    const END: usize = 14;
+    let count = name.chars().count();
+    if count <= START + END + 2 {
+        return name.to_string();
+    }
+    let start: String = name.chars().take(START).collect();
+    let end: String = name.chars().skip(count - END).collect();
+    format!("{}…{}", start.trim_end(), end.trim_start())
+}
+
 pub(crate) fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_name;
+
+    #[test]
+    fn a_long_name_keeps_its_start_and_its_end() {
+        assert_eq!(short_name("Morning fog.jpg"), "Morning fog.jpg");
+        let long = short_name("A walk along the northern ridge before sunrise, second attempt.jpg");
+        assert_eq!(long, "A walk along the norther…nd attempt.jpg");
+        assert_eq!(short_name(&"é".repeat(40)).chars().count(), 40);
+        assert_eq!(short_name(&"é".repeat(41)).chars().count(), 39);
+    }
 }

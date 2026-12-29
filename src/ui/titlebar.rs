@@ -25,7 +25,8 @@ impl Viewer {
                 .items_center()
                 .min_w_0()
                 .gap(px(8.))
-                .child(cluster().child(self.render_name(cx)))
+                // A long name leaves something of the bar to move the window by.
+                .child(cluster().max_w(window.viewport_size().width * 0.42).child(self.render_name(cx)))
                 .children(self.render_edits(true, window, cx))
         });
         let right = div()
