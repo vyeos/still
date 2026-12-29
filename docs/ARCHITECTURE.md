@@ -127,11 +127,10 @@ read them; only `viewer/` changes them.
    for a tenth of a second or more: only the 1,000 px tiles in view are, two a
    frame, over the largest texture that may go up whole (`ui/tiles.rs`, which
    also says why the tiles don't show).
-5. **Free.** A texture that is replaced goes on `retired`. The next render
-   leaves it out of the scene, and two ticks later it is dropped from GPU
-   memory (`ui/leaving.rs`). Not at once: a key press draws without presenting,
-   so its upload can still be waiting, and on Linux GPUI 0.2 panics when a
-   texture goes before its upload.
+5. **Free.** GPUI frees a texture once nothing refers to its image, with the
+   first frame that does without it. Of images still in memory it keeps up to
+   64 MB uploaded, so the neighbours show at once; what only undo needs is let go
+   of with `drop_image` (`Viewer::show_edited`).
 6. **Let go.** An image is shown from a copy of exactly the size it has in the
    window, each of its pixels one of the screen's (`Picture::fitted`). Once it
    has been fitted for 5 seconds, the larger textures, which only zooming in
@@ -345,7 +344,7 @@ itself in as `family::AppInfo` (`main.rs`).
   messages, the empty and error screens.
 - `focus.rs`: which part of the window has the keys: Tab between the controls,
   dialogs that keep them (`focus::keep`), and the content getting them back.
-  GPUI 0.2 has no support for screen readers; 0.3, which Leaf uses, does.
+  GPUI has support for screen readers since 0.3, not used here yet.
 - `menu.rs`: the right-click menu. An app passes rows to `menu::show`;
   `kit::window_root` draws it, and it swallows every key while it is open.
 - `icons/` and `icons.rs`: the icons, and the list that puts them in the binary.
@@ -376,8 +375,9 @@ itself in as `family::AppInfo` (`main.rs`).
 - **Stale work is dropped, not waited for.** Generation counters (Still's
   `load_gen`, Leaf's `render_generation`), and a flag a decode looks at before
   it starts.
-- **Replaced textures are freed explicitly** with `drop_image` two
-  ticks after the render that leaves them out, through a `retired` list (Still, Reel) or on cache eviction (Leaf).
+- **Replaced textures go with their images.** GPUI frees them once nothing
+  refers to the image (Still, Reel). Leaf, which keeps none of the pixels,
+  frees them with `drop_image` as its cache lets go.
 - **Wake-ups are coalesced.** Reel's capacity-one channel, Leaf's
   `WakeSignal` and its 700 ms debounced settings save.
 - **Memory has a stated bound.** Still: the open image, in full only while it

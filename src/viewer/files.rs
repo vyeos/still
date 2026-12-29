@@ -7,7 +7,7 @@
 //! no longer a neighbour is dropped, which bounds the memory to two images.
 //!
 //! A neighbour is kept at screen size: only the display textures that showing
-//! it fitted needs (see [`Picture::trimmed`]), about 10 MB for any photo on a
+//! it fitted needs (see [`document::Picture::trimmed`]), about 10 MB for any photo on a
 //! 2560×1440 screen instead of about 200 MB for a 24 MP one. A JPEG is even
 //! decoded at a fraction of its size. Stepping onto it shows it at once from
 //! those; the whole image follows when it is needed, to zoom in or crop (see
@@ -25,7 +25,7 @@ use anyhow::Result;
 use gpui::*;
 
 use super::{Doc, Status, Viewer, file_name};
-use crate::document::{self, Picture};
+use crate::document;
 use crate::family::panel::Page;
 use crate::source::{self, Cancel, Decoded, Parts, Stamp};
 
@@ -91,8 +91,7 @@ impl Viewer {
                 }
                 Ahead::Done(Ok(decoded)) if Stamp::of(&path).ok() != Some(decoded.source.stamp) => {
                     // Changed on disk since: decode again below.
-                    let stale = self.nearby.remove(index);
-                    self.retire_nearby(stale);
+                    self.nearby.remove(index);
                 }
                 Ahead::TooLarge => {
                     self.nearby.remove(index);
@@ -230,7 +229,7 @@ impl Viewer {
                         && viewer.screen == Some(fit)
                         && let Some(doc) = viewer.doc.as_mut().filter(|doc| doc.picture.same(&fitted))
                     {
-                        viewer.retired.extend(doc.shed(&fitted, fit));
+                        doc.shed(&fitted, fit);
                         cx.notify();
                     }
                 })
@@ -247,12 +246,6 @@ impl Viewer {
     }
 
     fn set_doc(&mut self, doc: Option<Doc>) {
-        if let Some(old) = self.doc.take() {
-            // Kept nearby at screen size: those textures stay uploaded for when
-            // it comes back.
-            let kept = self.nearby_levels(&old.picture);
-            self.retired.extend(old.picture.levels.into_iter().filter(|l| kept.iter().all(|k| !Arc::ptr_eq(k, l))));
-        }
         self.doc = doc;
         self.crop = None;
         self.glide = None;
@@ -271,7 +264,7 @@ impl Viewer {
         if self.nearby.iter().any(|n| n.path == path) {
             return;
         }
-        let picture = self.screen.map_or_else(|| doc.picture.clone(), |fit| doc.picture.trimmed(fit).0);
+        let picture = self.screen.map_or_else(|| doc.picture.clone(), |fit| doc.picture.trimmed(fit));
         let source = Arc::new(doc.source.without_data());
         self.nearby.push(Nearby { path, state: Ahead::Done(Ok(Decoded { source, picture })) });
     }
@@ -320,8 +313,8 @@ impl Viewer {
         for entry in std::mem::take(&mut self.nearby) {
             if wanted.contains(&entry.path) {
                 self.nearby.push(entry);
-            } else {
-                self.retire_nearby(entry);
+            } else if let Ahead::Decoding(cancel) = entry.state {
+                cancel.cancel();
             }
         }
         if self.decoding > 0 {
@@ -363,28 +356,6 @@ impl Viewer {
             }
         }
         self.decode_next(cx);
-    }
-
-    /// The textures of `picture` that are kept nearby.
-    fn nearby_levels(&self, picture: &Picture) -> Vec<Arc<RenderImage>> {
-        let same = self.nearby.iter().find_map(|n| match &n.state {
-            Ahead::Done(Ok(decoded)) if decoded.picture.same(picture) => Some(decoded.picture.levels.clone()),
-            _ => None,
-        });
-        same.unwrap_or_default()
-    }
-
-    /// Lets go of a nearby image, freeing its textures if they were ever shown.
-    fn retire_nearby(&mut self, entry: Nearby) {
-        match entry.state {
-            Ahead::Decoding(cancel) => cancel.cancel(),
-            Ahead::Done(Ok(decoded)) => {
-                if !self.doc.as_ref().is_some_and(|d| d.picture.same(&decoded.picture)) {
-                    self.retired.extend(decoded.picture.levels);
-                }
-            }
-            _ => {}
-        }
     }
 
     /// Lists the images in `path`'s folder in the background (a big folder can

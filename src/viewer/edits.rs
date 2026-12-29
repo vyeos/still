@@ -132,7 +132,7 @@ impl Viewer {
             Some(Some(turns)) => {
                 let (picture, fit, pose) = (doc.picture.clone(), self.screen, Pose::of(turns));
                 cx.background_executor().spawn(async move {
-                    let quick = fit.map_or_else(|| picture.clone(), |fit| picture.trimmed(fit).0);
+                    let quick = fit.map_or_else(|| picture.clone(), |fit| picture.trimmed(fit));
                     Ok(quick.posed(pose))
                 })
             }
@@ -151,7 +151,7 @@ impl Viewer {
                 }
                 viewer.running = None;
                 match result {
-                    Ok(picture) => viewer.show_edited(edits, picture),
+                    Ok(picture) => viewer.show_edited(edits, picture, cx),
                     Err(err) => viewer.cannot_edit(err, cx),
                 }
                 viewer.catch_up(cx);
@@ -163,13 +163,16 @@ impl Viewer {
     }
 
     /// Puts a picture with `edits` on screen.
-    pub(super) fn show_edited(&mut self, edits: Vec<Edit>, picture: Picture) {
+    pub(super) fn show_edited(&mut self, edits: Vec<Edit>, picture: Picture, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.as_mut() else { return };
         let mut size = doc.picture.size();
         let old = std::mem::replace(&mut doc.picture, picture.clone());
         let before = std::mem::replace(&mut doc.shown, edits.clone());
         let kept = |level: &Arc<RenderImage>| picture.levels.iter().any(|l| Arc::ptr_eq(l, level));
-        self.retired.extend(old.levels.into_iter().filter(|level| !kept(level)));
+        // What undo goes back to is in memory: the graphics card needn't have it too.
+        for level in old.levels.into_iter().filter(|level| !kept(level)) {
+            cx.drop_image(level, None);
+        }
         let changed = before != edits;
         if !picture.partial {
             doc.set_whole(edits.clone(), picture);
@@ -260,7 +263,7 @@ mod tests {
     fn doc(partial: bool) -> Doc {
         let source = Arc::new(Source::from_bytes(encoded(&photo(400, 300), Format::Png)).unwrap());
         let picture = source.whole().unwrap();
-        let picture = if partial { picture.trimmed((100, 100)).0 } else { picture };
+        let picture = if partial { picture.trimmed((100, 100)) } else { picture };
         Doc::new(Some("a.png".into()), Decoded { source, picture })
     }
 
@@ -313,8 +316,8 @@ mod tests {
         let fit = (100, 100);
         assert!(doc.can_shed(fit));
         let before = doc.picture.clone();
-        let gone = doc.shed(&before.fitted(fit), fit);
-        assert!(!gone.is_empty() && doc.picture.partial && doc.whole.is_none());
+        doc.shed(&before.fitted(fit), fit);
+        assert!(doc.picture.partial && doc.whole.is_none());
         assert_eq!(document::level_size(&doc.picture.levels[0]).0, 100);
         // Already as small as it gets.
         assert!(!doc.can_shed(fit));

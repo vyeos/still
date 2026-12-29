@@ -74,8 +74,8 @@ impl Viewer {
                     cx.notify();
                 });
                 d.child(popover(
-                    Corner::BottomLeft,
-                    Corner::TopLeft,
+                    Anchor::BottomLeft,
+                    Anchor::TopLeft,
                     panel
                         .child(menu_row("info-copy", "Copy path", None, true, None).on_click(copy))
                         .child(menu_row("info-show", SHOW_IN_FOLDER, None, true, None).on_click(show)),

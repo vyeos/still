@@ -208,7 +208,7 @@ pub fn open_ahead(path: &Path, fit: Option<(u32, u32)>, max_pixels: u64, cancel:
     Some(source.decoded(fit).map(|mut decoded| {
         // Kept for later: only what showing it fitted needs.
         if let Some(fit) = fit {
-            decoded.picture = decoded.picture.trimmed(fit).0;
+            decoded.picture = decoded.picture.trimmed(fit);
         }
         decoded.source = Arc::new(decoded.source.without_data());
         decoded

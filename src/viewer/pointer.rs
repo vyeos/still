@@ -132,7 +132,7 @@ impl Viewer {
         // Hiding the cursor makes Windows report the pointer once more, where it already was.
         let moved = self.pointer.replace(event.position) != Some(event.position);
         if moved && self.fullscreen && (!self.chrome_visible || self.last_poke.elapsed() > Duration::from_millis(250)) {
-            self.reveal_chrome(cx);
+            self.reveal_chrome(window, cx);
         }
     }
 
@@ -144,7 +144,7 @@ impl Viewer {
 
     /// A mouse wheel zooms at the pointer. A touchpad's two-finger scroll pans;
     /// its pinch (or Ctrl with either) zooms.
-    pub(crate) fn scrolled(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn scrolled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let zoom_key = event.modifiers.control || event.modifiers.platform;
         if !zoom_key && self.is_touchpad(&event.delta) {
             let (dx, dy) = match event.delta {
