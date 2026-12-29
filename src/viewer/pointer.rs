@@ -90,14 +90,9 @@ impl Viewer {
         items.push(menu::separator());
         items.extend(self.output_items());
         items.push(menu::action("Images to PDF…", ImagesToPdf).keys(PDF_KEYS));
-        let delete = self.delete_items();
-        let separators = if delete.is_empty() { 1 } else { 2 };
-        items.extend(delete);
-        // Up from the dock, clear of its island: a menu opens downward from where
-        // it is put, so that is its height above.
-        let rows = (items.len() - separators) as f32;
-        let height = rows * MENU_ROW + separators as f32 * MENU_GAP + MENU_EDGE;
-        menu::show(self.more.get().origin - point(px(6.), px(height + 13.)), items, window, cx);
+        items.extend(self.delete_items());
+        // Clear of the dock's island.
+        menu::show_above(self.more.get().origin - point(px(6.), px(13.)), items, window, cx);
     }
 
     fn output_items(&self) -> [menu::Item; 3] {
@@ -230,12 +225,6 @@ impl Viewer {
         touchpad
     }
 }
-
-/// How high a menu is: its rows, the room between groups, and around them (as
-/// `kit::menu` and its rows have it).
-const MENU_ROW: f32 = 30.;
-const MENU_GAP: f32 = 9.;
-const MENU_EDGE: f32 = 14.;
 
 /// Zoom per line of a mouse wheel. Systems send three lines a notch unless set
 /// otherwise, so a notch is about a quarter in or out.

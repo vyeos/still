@@ -5,11 +5,11 @@
 use gpui::{prelude::*, *};
 
 use crate::family::kit::{
-    self, Kind, SHOW_IN_FOLDER, appear, button, cluster, group, icon_button, menu_row, menu_separator, mono,
-    name_button, one_line, path_tip, popover, tip,
+    self, Kind, SHOW_IN_FOLDER, appear, button, cluster, group, icon_button, menu_row, menu_separator,
+    name_button, popover, tip,
 };
 use crate::family::panel::{Page, update_button};
-use crate::theme::{self, fs, r, round};
+use crate::theme::fs;
 use crate::viewer::Viewer;
 use crate::viewer::keys::{OPEN_KEYS, Quit, REDO_KEYS, SAVE_AS_KEYS, SAVE_KEYS, SETTINGS_KEYS, UNDO_KEYS};
 
@@ -132,55 +132,7 @@ impl Viewer {
     /// is in it, Copy path and Show in folder.
     fn render_info(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let folder = self.path.as_ref().and_then(|p| p.parent()).map(|p| p.to_string_lossy().into_owned());
-        let facts = self.facts().into_iter().map(|(what, value)| {
-            div()
-                .flex()
-                .justify_between()
-                .gap(px(16.))
-                .py(px(4.))
-                .child(div().flex_none().text_color(theme::text_muted()).child(what))
-                .child(one_line(value))
-        });
-        let facts: Vec<_> = facts.collect();
-        kit::menu("file-info")
-            .w(fs(300.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .px(px(9.))
-                    .pt(px(7.))
-                    .pb(px(9.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).line_height(relative(1.35)).child(self.title.clone()))
-                    // One line whatever its length, its end being what tells folders apart.
-                    .when_some(folder, |d, folder| {
-                        d.child(
-                            mono(11.)
-                                .id("info-folder")
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis_start()
-                                .text_color(theme::text_faint())
-                                .tooltip(path_tip(folder.clone()))
-                                .child(folder),
-                        )
-                    }),
-            )
-            .when(!facts.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(r(round::ROW))
-                        .bg(theme::fill())
-                        .text_size(fs(12.))
-                        .children(facts),
-                )
-            })
+        kit::file_info("file-info", self.title.clone(), folder, self.facts())
             .when_some(self.path.clone(), |d, path| {
                 let full = path.to_string_lossy().into_owned();
                 let copy = cx.listener(move |this, _, _, cx| {
