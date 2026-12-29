@@ -33,7 +33,8 @@ impl Viewer {
         // Modal, and it needs an answer: a press beside it does nothing.
         Some(dialog_layer(
             "question-scrim",
-            dialog("question", f32::from(fs(460.)))
+            // Smaller text doesn't make the room around it smaller: the answers stay on one row.
+            dialog("question", f32::from(fs(460.)).max(420.))
                 .child(dialog_title(question.title.clone()))
                 .child(text)
                 .child(buttons),
