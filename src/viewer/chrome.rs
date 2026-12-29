@@ -11,7 +11,7 @@ use crate::platform;
 
 const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 /// How long a message stays: one that says what just happened, and one that
-/// has to be read (as in Leaf and Reel).
+/// has to be read.
 const OSD_FOR: Duration = Duration::from_millis(1200);
 const NOTE_FOR: Duration = Duration::from_millis(4500);
 

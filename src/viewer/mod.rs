@@ -254,7 +254,7 @@ pub struct Viewer {
 
     /// The file-info panel under the name in the title bar.
     pub(crate) info_open: bool,
-    /// Look, shortcuts and updates (shared with Reel and Leaf, see [`crate::family`]).
+    /// Look, shortcuts and updates (see [`crate::family`]).
     pub(crate) settings: Entity<Settings>,
     pub(crate) settings_open: bool,
     _settings_events: [Subscription; 2],

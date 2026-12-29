@@ -10,7 +10,7 @@
 //! - [`pdf`]: several images as one PDF, and the page Linux prints
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
 //! - [`theme`]: the look, from the theme file
-//! - [`family`]: what Still shares with Reel and Leaf: the look, the widgets, Settings, updates
+//! - [`family`]: the look, the widgets, Settings and updates (shared, see its README)
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
 //! - [`assets`]: embedded icons and fonts
 
