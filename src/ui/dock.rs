@@ -16,6 +16,7 @@ use crate::family::kit::{
 use crate::family::menu;
 use crate::theme::{self, fs, r, round};
 use crate::viewer::keys::{ACTUAL_KEYS, FIT_KEYS, ZOOM_IN_KEYS, ZOOM_OUT_KEYS};
+use crate::viewer::typed::Number;
 use crate::viewer::zoom::format_zoom;
 use crate::viewer::{CropState, Viewer};
 
@@ -251,13 +252,21 @@ impl Viewer {
                     .tooltip(tip("Portrait / landscape", Some("X")))
                     .when(flippable, |d| d.on_click(cx.listener(|this, _, _, cx| this.swap_aspect(cx)))),
             );
-        let whole = format!("{} × {}", size.0, size.1);
-        let pixels = group().h(px(30.)).child(steady(format!("{w} × {h}"), whole.chars().count())).child(
-            button("crop-reset", "Reset", Kind::Quiet, changed).when(changed, |d| {
+        let digits = size.0.max(size.1).to_string().len();
+        let side = |number, value: u32, what, keys, cx: &mut Context<Self>| {
+            // The width a number of that many digits needs, so nothing moves while it changes.
+            let room = fs(12. * 0.6 * digits as f32) + px(16.);
+            self.typed_number(number, value.to_string(), room, tip(what, keys), cx)
+        };
+        let pixels = group()
+            .h(px(30.))
+            .child(side(Number::CropWidth, w, "Type a width", Some("S"), cx))
+            .child(mono(12.).text_color(theme::text_faint()).child("×"))
+            .child(side(Number::CropHeight, h, "Type a height", None, cx))
+            .child(button("crop-reset", "Reset", Kind::Quiet, changed).when(changed, |d| {
                 d.tooltip(tip("The whole image", Some("Backspace")))
                     .on_click(cx.listener(|this, _, _, cx| this.reset_crop(cx)))
-            }),
-        );
+            }));
         let answers = group()
             .child(
                 button("crop-cancel", "Cancel", Kind::Quiet, true)
@@ -272,12 +281,25 @@ impl Viewer {
         [turns, aspects, pixels, answers].map(IntoElement::into_any_element).into()
     }
 
-    /// The zoom level; click it to type one. Typing shows the text selected at
-    /// first (the next key replaces it), then a caret after it.
+    /// The zoom level; click it to type one.
     fn render_zoom_level(&self, zoom: Option<f32>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = zoom.map(format_zoom).unwrap_or_else(|| "–".into());
+        self.typed_number(Number::Zoom, text, fs(56.), tip("Set zoom level", None), cx)
+    }
+
+    /// A number that a click makes one to type in. Typing shows the text
+    /// selected at first (the next key replaces it), then a caret after it.
+    fn typed_number(
+        &self,
+        number: Number,
+        text: String,
+        width: Pixels,
+        tip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let field = mono(12.)
-            .id("zoom-level")
-            .w(fs(56.))
+            .id(("number", number as usize))
+            .w(width)
             .h(px(30.))
             .flex()
             .items_center()
@@ -285,27 +307,29 @@ impl Viewer {
             .rounded(r(round::ROW))
             .border_1();
 
-        match &self.zoom_entry {
-            Some(entry) => field
+        match self.typed.as_ref().filter(|t| t.number == number) {
+            Some(typed) => field
                 .bg(theme::fill())
                 .border_color(theme::accent())
                 .text_color(theme::text())
                 .cursor(CursorStyle::IBeam)
                 // Clicking anywhere else applies what was typed.
-                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit_zoom_entry(window, cx)))
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.commit_typed(window, cx)))
                 .child(
-                    div().when(entry.fresh, |d| d.bg(theme::accent_subtle()).rounded(r(3.))).child(entry.text.clone()),
+                    div().when(typed.fresh, |d| d.bg(theme::accent_subtle()).rounded(r(3.))).child(typed.text.clone()),
                 )
-                .when(!entry.fresh, |d| d.child(div().w(px(1.)).h(fs(14.)).bg(theme::accent())))
-                .child(div().text_color(theme::text_faint()).child("%")),
+                .when(!typed.fresh, |d| d.child(div().w(px(1.)).h(fs(14.)).bg(theme::accent())))
+                .when(number == Number::Zoom, |d| d.child(div().text_color(theme::text_faint()).child("%")))
+                .into_any_element(),
             None => control(field, ring(1., 0.))
                 .border_color(gpui::transparent_black())
                 .text_color(theme::text_muted())
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                .tooltip(tip("Set zoom level", None))
-                .on_click(cx.listener(|this, _, window, cx| this.begin_zoom_entry(window, cx)))
-                .child(zoom.map(format_zoom).unwrap_or_else(|| "–".into())),
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, window, cx| this.begin_typing(number, window, cx)))
+                .child(text)
+                .into_any_element(),
         }
     }
 }

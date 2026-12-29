@@ -242,7 +242,7 @@ impl Viewer {
 
     /// Nothing under way needs more of the image than showing it fitted does.
     fn whole_idle(&self) -> bool {
-        let fitted = self.zoom.is_none() && self.glide.is_none() && self.zoom_entry.is_none();
+        let fitted = self.zoom.is_none() && self.glide.is_none() && self.typed.is_none();
         let quiet = self.crop.is_none() && self.running.is_none() && !self.saving && self.ready();
         fitted && quiet && self.doc.as_ref().zip(self.screen).is_some_and(|(doc, fit)| doc.can_shed(fit))
     }

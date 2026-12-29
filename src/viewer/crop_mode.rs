@@ -94,6 +94,7 @@ impl Viewer {
     /// Leaves crop mode without cropping.
     pub(crate) fn cancel_crop(&mut self, cx: &mut Context<Self>) {
         self.crop = None;
+        self.typed = None;
         self.crop_next = None;
         self.drag = None;
         cx.notify();
@@ -108,6 +109,27 @@ impl Viewer {
             self.drag = None;
             cx.notify();
         }
+    }
+
+    /// The crop's width and height, in whole pixels.
+    pub(crate) fn crop_size(&self) -> Option<(u32, u32)> {
+        let (_, _, w, h) = self.crop?.rect.pixels(self.doc.as_ref()?.picture.size());
+        Some((w, h))
+    }
+
+    /// Makes the crop `side` pixels wide (or high), as far as the image goes. The
+    /// other side stays, or follows the ratio.
+    pub(super) fn size_crop(&mut self, width: bool, side: f32, cx: &mut Context<Self>) {
+        let bounds = self.image_bounds();
+        let Some(crop) = self.crop else { return };
+        let ratio = crop.ratio(bounds);
+        let most = crop::longest(width, ratio, bounds);
+        if side > most {
+            let what = if width { "wide" } else { "high" };
+            self.show_osd(format!("At most {most} {what} here"), cx);
+        }
+        self.drag = None;
+        self.set_crop_rect(crop::sized(crop.rect, width, side, ratio, bounds), cx);
     }
 
     /// The picture has caught up: on with what had to wait for it.
@@ -181,6 +203,7 @@ impl Viewer {
         let Some(size) = self.doc.as_ref().map(|d| d.picture.size()) else { return };
         let (x, y, w, h) = crop.rect.pixels(size);
         self.crop = None;
+        self.typed = None;
         self.drag = None;
         if (x, y, w, h) != (0, 0, size.0, size.1) {
             self.glide = None;

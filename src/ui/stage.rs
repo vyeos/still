@@ -47,7 +47,7 @@ impl Viewer {
             None if pannable => CursorStyle::OpenHand,
             None => CursorStyle::Arrow,
         };
-        let alpha = self.doc.as_ref().is_some_and(|d| d.picture.has_alpha());
+        let squares = self.prefs.read(cx).squares && self.doc.as_ref().is_some_and(|d| d.picture.has_alpha());
         let held = self.crop_held(window);
         let at = match self.drag {
             Some(Drag::Crop { handle, .. }) => Some(handle),
@@ -63,8 +63,8 @@ impl Viewer {
 
         div()
             .id("stage")
-            // Not under a dialog: Enter there doesn't mean Apply.
-            .when(crop.is_some() && self.question.is_none() && !self.settings_open, |d| d.key_context("Crop"))
+            // Not under a dialog or while a size is typed: Enter there doesn't mean Apply.
+            .when(crop.is_some() && self.question.is_none() && self.typed.is_none() && !self.settings_open, |d| d.key_context("Crop"))
             // Focus lives on the stage, not the window root: GPUI marks mouse-downs inside a
             // focusable element as handled, which on Windows would swallow the title bar's
             // non-client press and stop the OS from dragging the window.
@@ -99,7 +99,7 @@ impl Viewer {
                         let scale = window.scale_factor();
                         let area = clear.area(stage.get(), dock_cell.get());
                         let at_rect = layout(area, picture.size(), view, scale).rect;
-                        if alpha {
+                        if squares {
                             paint_squares(window, on_whole_pixels(at_rect, scale));
                         }
                         if tiles.borrow_mut().paint(&picture, at_rect, stage.get(), view.gliding, window) {

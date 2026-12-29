@@ -25,7 +25,7 @@ src/
   source.rs       opening a file: what it is, its pixels at a wanted size, what to keep of it for a save
   document.rs     display textures, turns and crops, folder listing. No UI: all of it can run off the UI thread
   save.rs         writing a file and putting it in place of another
-  exif.rs         camera details, carried over to the saved file
+  exif.rs         camera details: shown in the file info, carried over to the saved file
   color.rs        color profiles: to sRGB for the screen
   jpeg_turn.rs    turning a JPEG without decoding it
   heif.rs         what a HEIC or AVIF file says about its picture
@@ -48,6 +48,7 @@ src/
     to_pdf.rs       several images as one PDF
     playing.rs      animations
     crop_mode.rs    crop mode and screen/image coordinate conversion
+    typed.rs        numbers typed in the dock: the zoom level, a crop's width and height
     zoom.rs         layout, zooming smoothly around a point
     pointer.rs      clicks, drags, the wheel
     chrome.rs       on-screen message, full-screen controls, Settings, Escape

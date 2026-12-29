@@ -55,8 +55,8 @@ impl Viewer {
             return;
         }
         self.question = Some(question);
-        // The dialog takes the keys: drop a half-typed zoom level.
-        self.zoom_entry = None;
+        // The dialog takes the keys: drop a half-typed number.
+        self.typed = None;
         self.drag = None;
         cx.notify();
     }

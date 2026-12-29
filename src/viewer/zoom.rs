@@ -180,68 +180,15 @@ fn format_percent(zoom: f32) -> String {
     if percent < 10. { format!("{percent:.1}") } else { format!("{}", percent.round()) }
 }
 
-/// The zoom level being typed in the dock, as a percentage.
-pub struct ZoomEntry {
-    pub text: String,
-    /// The text is still the current zoom, shown selected: the first key replaces it.
-    pub fresh: bool,
-}
-
-/// What a typed key does to the zoom entry.
-pub enum EntryKey {
-    Char(char),
-    Backspace,
-    Enter,
-    Escape,
-}
-
 impl Viewer {
-    /// Starts typing a zoom level, from the one shown now.
-    pub(crate) fn begin_zoom_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(now) = self.layout_now(window) else { return };
-        self.zoom_entry = Some(ZoomEntry { text: format_percent(self.zoom_goal(&now)), fresh: true });
-        // Keys reach the entry through the focused stage.
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+    /// The zoom level as it is typed.
+    pub(super) fn zoom_text(&self, window: &Window) -> Option<String> {
+        self.layout_now(window).map(|now| format_percent(self.zoom_goal(&now)))
     }
 
-    pub(crate) fn zoom_entry_key(&mut self, key: EntryKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.zoom_entry.as_mut() else { return };
-        match key {
-            EntryKey::Char(c) if c.is_ascii_digit() || (c == '.' && (entry.fresh || !entry.text.contains('.'))) => {
-                if entry.fresh {
-                    entry.text.clear();
-                    entry.fresh = false;
-                }
-                if entry.text.len() < 7 {
-                    entry.text.push(c);
-                }
-            }
-            EntryKey::Char(_) => return,
-            EntryKey::Backspace => {
-                if entry.fresh {
-                    entry.text.clear();
-                    entry.fresh = false;
-                } else {
-                    entry.text.pop();
-                }
-            }
-            EntryKey::Enter => return self.commit_zoom_entry(window, cx),
-            EntryKey::Escape => self.zoom_entry = None,
-        }
-        cx.notify();
-    }
-
-    /// Applies the typed zoom level, kept within the zoom range. Empty or
-    /// unreadable text leaves the zoom as it was.
-    pub(crate) fn commit_zoom_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.zoom_entry.take() else { return };
-        cx.notify();
+    /// To a zoom level that was typed, kept within the zoom range.
+    pub(super) fn zoom_to_typed(&mut self, percent: f32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(now) = self.layout_now(window) else { return };
-        let Some(percent) = entry.text.parse::<f32>().ok().filter(|p| p.is_finite() && *p > 0.) else { return };
-        if entry.fresh {
-            return;
-        }
         let min = now.fit.min(MIN_ZOOM);
         let zoom = percent / 100.;
         if zoom < min * 0.999 || zoom > MAX_ZOOM * 1.001 {

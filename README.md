@@ -18,9 +18,9 @@ A minimal, fast image viewer for the desktop, written in Rust with
 | Animations | GIF, WebP and APNG play; `Space` pauses |
 | Zoom | Fit to window, actual size, and smooth zoom up to 3200%: with the keys (hold to keep going), the wheel or a pinch at the pointer. Drag or scroll with two fingers to pan, right out to the corners |
 | Rotate and flip | 90° either way, mirrored horizontally or vertically |
-| Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape, with the size in pixels. Rotate, flip or start again without leaving it |
-| File info | Click the file's name, or press `I`, for its folder, dimensions, format and size, to copy its path or show it in its folder |
-| Transparency | Transparent images stand on quiet squares |
+| Crop | Freeform, the original ratio, 1:1, 4:3, 3:2 or 16:9, in portrait or landscape, or type the width and height in pixels. Rotate, flip or start again without leaving it |
+| File info | Click the file's name, or press `I`, for its folder, dimensions, format and size, and when, with which camera and at what exposure a photo was taken. Copy path and Show in folder are there too |
+| Transparency | Transparent images stand on quiet squares, which can be turned off |
 | Save | Edits never touch the file until you save: **Save** (`Ctrl S`) writes them over it, **Save as** (`Ctrl Shift S`) writes a new file (PNG, JPEG, WebP, BMP, TIFF, GIF or ICO). Camera details and the color profile stay, and most JPEGs are rotated without any loss. The original goes to the Recycle Bin or Trash the first time. Leaving an edited image or closing the window without saving asks first |
 | Undo and redo | Every rotate, flip and crop, back to the original and forward again, after a save too. The buttons stand at the file's name once there is something to undo |
 | Images to PDF | `Ctrl Shift P` puts the images you pick into one PDF, each on an A4 page of its own, in the order of their names. Large photos are made smaller, so a stack of notes stays small enough to send |
@@ -54,6 +54,7 @@ On macOS, Ctrl is ⌘.
 | `H` / `V` | Flip horizontally / vertically |
 | `C` | Crop: drag to move, resize or redraw the frame |
 | `A` / `X` | While cropping: next aspect ratio / portrait or landscape |
+| `S` | While cropping: type the width, `Tab` for the height |
 | `Backspace` | While cropping: back to the whole image |
 | `Enter` / `Esc` | Apply / cancel the crop |
 | `Space` | Pause / play an animation |

@@ -17,8 +17,9 @@ Three things decide most of it:
 ## Title bar
 
 - **The file's name**, a button. The panel under it (`I`) has the name, its
-  folder on one line, the dimensions, format and size, whether there are
-  unsaved edits, Copy path and Show in folder. A file that can't be opened has
+  folder on one line, the dimensions, format and size, what the camera wrote
+  (when, with what, the exposure) where it did, whether there are unsaved edits,
+  Copy path and Show in folder. A file that can't be opened has
   one too. A long name is shortened, so that some of the bar is left to move
   the window by.
 - **Undo, redo and Save**, right beside it. They come with the first edit and go
@@ -64,7 +65,9 @@ once larger than it, runs on under the islands to the window's edges and can
 be dragged out from under them.
 
 A transparent picture stands on quiet squares, mixed from the theme's
-background and foreground. They don't grow with the zoom.
+background and foreground. They don't grow with the zoom. The Images page of
+Settings (`src/prefs.rs`), Still's only one of its own, turns them off, for who
+wants to see a picture on a plain ground.
 
 **Zooming** glides to where it ends, fast at first and easing out, and looks
 done after about 150 ms. Zooming again on the way carries on from what is on
@@ -75,6 +78,12 @@ screen.
 The dock's groups give way to crop's own: rotate and flip, the aspect ratios
 with the portrait and landscape swap, the size in pixels with Reset, then Cancel
 and Apply. Undo and Save are gone until the crop is finished.
+
+Width and height are typed like the zoom level: a click or `S`, Tab for the other
+one, Enter to set it, and Enter again to crop. What is typed is what is cut, to
+the pixel. The frame grows or shrinks about its middle. With a ratio the other
+side follows, without one it stays. More than the image has becomes all there is,
+and a message says how much that is.
 
 The frame has a thin line, a bracket at each corner and a short bar on each edge,
 white with a dark edge so that they show on any picture. The one under the

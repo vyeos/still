@@ -11,6 +11,7 @@
 //! - [`to_pdf`]: several images as one PDF
 //! - [`playing`]: animations
 //! - [`crop_mode`]: the crop rectangle and its aspect ratio
+//! - [`typed`]: numbers typed in the dock
 //! - [`zoom`]: where the image sits, zooming smoothly around a point
 //! - [`pointer`]: clicks, drags and the wheel
 //! - [`chrome`]: the on-screen message, full-screen controls, Settings and Escape
@@ -26,6 +27,7 @@ mod pointer;
 mod saving;
 mod share;
 mod to_pdf;
+pub mod typed;
 pub mod zoom;
 
 use std::cell::{Cell, RefCell};
@@ -39,6 +41,7 @@ use gpui::*;
 use crate::crop::{Handle, Rect};
 use crate::document::{self, Edit, Picture, Pose};
 use crate::family::panel::{Closed, Settings};
+use crate::prefs::Prefs;
 use crate::source::{Cancel, Decoded, Format, Source, Stamp};
 use crate::trash::Trashed;
 use crate::ui::tiles::Tiles;
@@ -228,8 +231,8 @@ pub struct Viewer {
     pub(crate) zoom: Option<f32>,
     /// The zoom under way, if any.
     pub(crate) glide: Option<zoom::Glide>,
-    /// The zoom level being typed in the dock, if any.
-    pub(crate) zoom_entry: Option<zoom::ZoomEntry>,
+    /// The number being typed in the dock, if any.
+    pub(crate) typed: Option<typed::Typed>,
     /// Offset of the image's center from where it rests (see [`zoom::Clear`]), in logical pixels.
     pub(crate) pan: (f32, f32),
     /// The stage's bounds from the last paint, for pointer math.
@@ -257,7 +260,8 @@ pub struct Viewer {
     /// Look, shortcuts and updates (see [`crate::family`]).
     pub(crate) settings: Entity<Settings>,
     pub(crate) settings_open: bool,
-    _settings_events: [Subscription; 2],
+    pub(crate) prefs: Entity<Prefs>,
+    _settings_events: [Subscription; 3],
     pub(crate) osd: Option<SharedString>,
     pub(crate) osd_gen: usize,
     pub(crate) osd_task: Option<Task<()>>,
@@ -275,6 +279,7 @@ pub struct Viewer {
 impl Viewer {
     pub fn new(initial: Option<Prefetched>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = Settings::shared(&crate::APP, keys::shortcuts, cx);
+        let prefs = Prefs::shared(&settings, cx);
         let settings_events = [
             cx.subscribe_in(&settings, window, |this, _, closed: &Closed, window, cx| {
                 if closed.window == window.window_handle().window_id() {
@@ -283,6 +288,7 @@ impl Viewer {
             }),
             // The title bar shows the update button.
             cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&prefs, |_, _, cx| cx.notify()),
         ];
         let mut viewer = Self {
             focus_handle: cx.focus_handle(),
@@ -313,7 +319,7 @@ impl Viewer {
             tiles: Rc::default(),
             zoom: None,
             glide: None,
-            zoom_entry: None,
+            typed: None,
             pan: (0., 0.),
             stage: Rc::default(),
             dock: Rc::default(),
@@ -328,6 +334,7 @@ impl Viewer {
             info_open: false,
             settings,
             settings_open: false,
+            prefs,
             _settings_events: settings_events,
             osd: None,
             osd_gen: 0,

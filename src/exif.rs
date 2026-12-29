@@ -139,6 +139,91 @@ pub fn updated(exif: &[u8], size: (u32, u32)) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// What the camera wrote about the shot, as the file info says it. What it left
+/// out, or what makes no sense, is `None`.
+#[derive(Debug, Default, PartialEq)]
+pub struct Shot {
+    pub taken: Option<String>,
+    pub camera: Option<String>,
+    pub exposure: Option<String>,
+}
+
+pub fn shot(exif: &[u8]) -> Option<Shot> {
+    let tiff = Tiff::new(exif.strip_prefix(b"Exif\0\0").unwrap_or(exif))?;
+    let (first, _) = tiff.directory(tiff.u32(4)? as usize)?;
+    let own = first.iter().find(|e| e.tag == EXIF_DIR).and_then(|e| tiff.directory(tiff.u32(e.at + 8)? as usize));
+    let own = own.map(|(entries, _)| entries).unwrap_or_default();
+    let text = |entries: &[Entry], tag: u16| {
+        let value = tiff.value(entries.iter().find(|e| e.tag == tag && e.kind == 2)?)?;
+        let value = String::from_utf8_lossy(value.split(|b| *b == 0).next()?);
+        let value: String = value.chars().filter(|c| !c.is_control()).take(80).collect();
+        Some(value.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    let number = |tag: u16| {
+        let entry = own.iter().find(|e| e.tag == tag)?;
+        let value = tiff.value(entry)?;
+        let at = value.as_ptr() as usize - tiff.bytes.as_ptr() as usize;
+        let number = match entry.kind {
+            3 => tiff.u16(at)? as f64,
+            4 => tiff.u32(at)? as f64,
+            5 => tiff.u32(at)? as f64 / tiff.u32(at + 4)? as f64,
+            _ => return None,
+        };
+        Some(number).filter(|n| n.is_finite() && *n > 0.)
+    };
+    let exposure: Vec<String> = [
+        number(0x829a).map(exposure_time),
+        number(0x829d).map(|n| format!("f/{}", short(n))),
+        number(0x8827).map(|iso| format!("ISO {iso}")),
+        number(0x920a).map(|mm| format!("{} mm", short(mm))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Some(Shot {
+        // When it was taken, or a slide scanned. Not the date in the first
+        // directory: that is when a program last wrote the file.
+        taken: text(&own, 0x9003).or_else(|| text(&own, 0x9004)).and_then(|t| date(&t)),
+        camera: camera(text(&first, 0x010f), text(&first, 0x0110)),
+        exposure: (!exposure.is_empty()).then(|| exposure.join("  ")),
+    })
+}
+
+/// "2024:05:12 14:31:08" as "12 May 2024, 14:31".
+fn date(text: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let mut numbers = text.split([':', ' ', '-', 'T']).map(|n| n.trim().parse::<usize>());
+    let mut next = || numbers.next()?.ok();
+    let (year, month, day) = (next()?, next()?, next()?);
+    let month = MONTHS.get(month.checked_sub(1)?)?;
+    if year == 0 || !(1..=31).contains(&day) {
+        return None;
+    }
+    let time = next().zip(next()).filter(|(h, m)| *h < 24 && *m < 60);
+    let time = time.map(|(h, m)| format!(", {h:02}:{m:02}")).unwrap_or_default();
+    Some(format!("{day} {month} {year}{time}"))
+}
+
+/// The maker's name only where the model doesn't have it already: "Canon EOS
+/// R5", but "Apple iPhone 15".
+fn camera(make: Option<String>, model: Option<String>) -> Option<String> {
+    let (Some(make), Some(model)) = (&make, &model) else { return model.or(make) };
+    let first = make.split_whitespace().next().unwrap_or(make);
+    let said = model.to_lowercase().starts_with(&first.to_lowercase());
+    Some(if said { model.clone() } else { format!("{make} {model}") })
+}
+
+/// "1/250 s", "0.5 s", "30 s".
+fn exposure_time(seconds: f64) -> String {
+    if seconds < 0.3 { format!("1/{:.0} s", 1. / seconds) } else { format!("{} s", short(seconds)) }
+}
+
+/// One decimal, where there is one.
+fn short(number: f64) -> String {
+    let text = format!("{number:.1}");
+    text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
+}
+
 /// The EXIF a TIFF file holds, as other formats carry it: TIFF spreads it over
 /// its own directory, among how the pixels are stored.
 pub fn from_tiff(file: &[u8]) -> Option<Vec<u8>> {
@@ -342,6 +427,86 @@ pub mod tests {
             let _ = from_tiff(&exif[..len]);
             let _ = tiff_pages(&exif[..len]);
         }
+    }
+
+    /// EXIF as a camera writes it: who made it, and the shot.
+    pub fn sample_shot(big: bool) -> Vec<u8> {
+        let mut out = if big { b"MM\0*".to_vec() } else { b"II*\0".to_vec() };
+        out.resize(8, 0);
+        put_u32(&mut out, 4, big, 8);
+        let ratio = |a: u32, b: u32| {
+            let mut value = vec![0; 8];
+            put_u32(&mut value, 0, big, a);
+            put_u32(&mut value, 4, big, b);
+            value
+        };
+        let mut iso = vec![0; 2];
+        put_u16(&mut iso, 0, big, 200);
+        let own: Vec<(u16, u16, Vec<u8>)> = vec![
+            (0x829a, 5, ratio(1, 250)),
+            (0x829d, 5, ratio(28, 10)),
+            (0x8827, 3, iso),
+            (0x9003, 2, b"2024:05:12 14:31:08\0".to_vec()),
+            (0x920a, 5, ratio(350, 10)),
+        ];
+        let first: Vec<(u16, u16, Vec<u8>)> =
+            vec![(0x010f, 2, b"TestCam\0".to_vec()), (0x0110, 2, b"Model One\0".to_vec()), (EXIF_DIR, 4, vec![0; 4])];
+        for (last, entries) in [(false, first), (true, own)] {
+            let start = out.len();
+            out.resize(start + 2 + entries.len() * 12 + 4, 0);
+            put_u16(&mut out, start, big, entries.len() as u16);
+            for (i, (tag, kind, value)) in entries.iter().enumerate() {
+                let at = start + 2 + i * 12;
+                let unit = match kind { 5 => 8, 3 => 2, 4 => 4, _ => 1 };
+                put_u16(&mut out, at, big, *tag);
+                put_u16(&mut out, at + 2, big, *kind);
+                put_u32(&mut out, at + 4, big, (value.len() / unit) as u32);
+                if value.len() <= 4 {
+                    out[at + 8..at + 8 + value.len()].copy_from_slice(value);
+                } else {
+                    let here = out.len() as u32;
+                    put_u32(&mut out, at + 8, big, here);
+                    out.extend(value);
+                    out.resize(out.len().next_multiple_of(2), 0);
+                }
+            }
+            if !last {
+                // The camera's own directory comes next: its entry says where.
+                let here = out.len() as u32;
+                put_u32(&mut out, start + 2 + 2 * 12 + 8, big, here);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_shot_as_the_file_info_says_it() {
+        for big in [false, true] {
+            let exif = sample_shot(big);
+            let shot = shot(&exif).unwrap();
+            assert_eq!(shot.taken.as_deref(), Some("12 May 2024, 14:31"));
+            assert_eq!(shot.camera.as_deref(), Some("TestCam Model One"));
+            assert_eq!(shot.exposure.as_deref(), Some("1/250 s  f/2.8  ISO 200  35 mm"));
+            for len in 0..exif.len() {
+                let _ = super::shot(&exif[..len]);
+            }
+        }
+        // Only a maker: the rest is left out.
+        let shot = shot(&sample(false, 6)).unwrap();
+        assert_eq!(shot, Shot { camera: Some("TestCam".into()), ..Shot::default() });
+    }
+
+    #[test]
+    fn odd_values_are_left_out_or_shortened() {
+        assert_eq!(date("0000:00:00 00:00:00"), None);
+        assert_eq!(date("    :  :     :  :  "), None);
+        assert_eq!(date("2024:13:01 10:00:00"), None);
+        assert_eq!(date("2024:01:02").as_deref(), Some("2 Jan 2024"));
+        let camera = |make: &str, model: &str| camera(Some(make.into()), Some(model.into())).unwrap();
+        assert_eq!(camera("Canon", "Canon EOS R5"), "Canon EOS R5");
+        assert_eq!(camera("NIKON CORPORATION", "NIKON Z 6"), "NIKON Z 6");
+        assert_eq!(camera("Apple", "iPhone 15"), "Apple iPhone 15");
+        assert_eq!([0.004, 0.5, 30., 1.3].map(exposure_time), ["1/250 s", "0.5 s", "30 s", "1.3 s"]);
     }
 
     #[test]

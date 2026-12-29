@@ -9,6 +9,7 @@
 //! - [`clipboard`], [`print`], [`trash`]: the image, or its file, handed to the system
 //! - [`pdf`]: several images as one PDF, and the page Linux prints
 //! - [`crop`]: crop rectangle geometry (handles, aspect ratios)
+//! - [`prefs`]: Still's own settings
 //! - [`theme`]: the look, from the theme file
 //! - [`family`]: the look, the widgets, Settings and updates (shared, see its README)
 //! - [`platform`]: app id, macOS menu bar and Dock icon, "Open with" paths
@@ -32,6 +33,7 @@ mod heif;
 mod jpeg_turn;
 mod pdf;
 mod platform;
+mod prefs;
 mod print;
 mod save;
 mod source;

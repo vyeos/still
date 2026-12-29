@@ -263,6 +263,32 @@ pub fn fit(ratio: f32, around: Rect, bounds: (f32, f32)) -> Rect {
     Rect::new(cx - w / 2., cy - h / 2., w, h).clamped(bounds)
 }
 
+/// The most a crop can be wide (or high) with `ratio`.
+pub fn longest(width: bool, ratio: Option<f32>, bounds: (f32, f32)) -> f32 {
+    match (width, ratio) {
+        (true, None) => bounds.0,
+        (false, None) => bounds.1,
+        (true, Some(r)) => bounds.0.min((bounds.1 * r).round()),
+        (false, Some(r)) => bounds.1.min((bounds.0 / r).round()),
+    }
+}
+
+/// `rect` made exactly `side` wide (or high), about its own center as close as
+/// the image allows. The other side stays, or follows `ratio`. All of it is in
+/// whole pixels, so that what was typed is what is cut.
+pub fn sized(rect: Rect, width: bool, side: f32, ratio: Option<f32>, bounds: (f32, f32)) -> Rect {
+    let side = side.round().clamp(1., longest(width, ratio, bounds).max(1.));
+    let (w, h) = match (width, ratio) {
+        (true, None) => (side, rect.h.round()),
+        (false, None) => (rect.w.round(), side),
+        (true, Some(r)) => (side, (side / r).round()),
+        (false, Some(r)) => ((side * r).round(), side),
+    };
+    let (w, h) = (w.clamp(1., bounds.0.max(1.)), h.clamp(1., bounds.1.max(1.)));
+    let (cx, cy) = rect.center();
+    Rect::new((cx - w / 2.).round(), (cy - h / 2.).round(), w, h).clamped(bounds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +357,27 @@ mod tests {
         assert!(close(r, Rect::new(50., 0., 300., 300.)));
         let r = fit(16. / 9., Rect::full(B), B);
         assert!(close(r, Rect::new(0., 37.5, 400., 225.)));
+    }
+
+    #[test]
+    fn a_typed_size_is_exact() {
+        let size = |rect: Rect| {
+            let (_, _, w, h) = rect.pixels((400, 300));
+            (w, h)
+        };
+        let start = Rect::new(33.3, 20.7, 101.4, 57.2);
+        assert_eq!(size(sized(start, true, 211., None, B)), (211, 57));
+        assert_eq!(size(sized(start, false, 99., None, B)), (101, 99));
+        for side in [1., 7., 160., 333., 9999.] {
+            let (w, h) = size(sized(start, true, side, Some(16. / 9.), B));
+            assert_eq!(w, side.min(400.) as u32);
+            assert_eq!(h, (w as f32 * 9. / 16.).round().max(1.) as u32);
+        }
+        // The ratio stops it before the image's own width does.
+        assert_eq!(size(sized(start, true, 9999., Some(1.), B)), (300, 300));
+        // About its center, moved only where the edge is in the way.
+        let r = sized(Rect::new(300., 100., 100., 100.), true, 200., None, B);
+        assert!(close(r, Rect::new(200., 100., 200., 100.)));
     }
 
     #[test]

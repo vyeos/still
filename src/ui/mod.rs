@@ -24,17 +24,18 @@ mod titlebar;
 use gpui::{prelude::*, *};
 
 use crate::document::{self, Turn};
+use crate::exif;
 use crate::family::kit;
 use crate::family::panel::Page;
 use crate::source::Parts;
 use crate::theme;
 use crate::viewer::{Doc, Viewer};
 use crate::viewer::keys::{
-    ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, ImagesToPdf, Next, Open, Paste, Prev,
-    Print, Redo, ResetCrop, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, ToggleInfo,
-    TogglePlaying, ToggleSettings, ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, ImagesToPdf, Next, NextNumber, Open, Paste,
+    Prev, Print, Redo, ResetCrop, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen,
+    ToggleInfo, TogglePlaying, ToggleSettings, ToggleShortcuts, TypeCropSize, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
-use crate::viewer::zoom::EntryKey;
+use crate::viewer::typed::{Number, TypedKey};
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -46,17 +47,17 @@ impl Render for Viewer {
         let bar = if fullscreen || theme::islands() { None } else { self.render_dock(window, cx) };
         let this = cx.entity().downgrade();
 
-        let typing = self.zoom_entry.is_some();
+        let typing = self.typed.is_some();
         let searching = self.settings_open && self.settings.read(cx).typing();
 
         kit::window_root("viewer", &self.focus_handle, window)
-            // While a question is up or a zoom level is typed, the viewer's
+            // While a question is up or a number is typed, the viewer's
             // shortcuts (1, 0, -, R…) are off: GPUI matches bindings before key listeners see the key.
             // The same while Settings is open, but for the few keys that are its own.
             .key_context(if asking {
                 "Dialog"
             } else if typing {
-                "ZoomEntry"
+                "Typing"
             } else if searching {
                 "Searching"
             } else if self.settings_open {
@@ -83,17 +84,17 @@ impl Render for Viewer {
                 d.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let stroke = &event.keystroke;
                     let key = match stroke.key.as_str() {
-                        "enter" => EntryKey::Enter,
-                        "escape" => EntryKey::Escape,
-                        "backspace" => EntryKey::Backspace,
+                        "enter" => TypedKey::Enter,
+                        "escape" => TypedKey::Escape,
+                        "backspace" => TypedKey::Backspace,
                         _ if stroke.modifiers.control || stroke.modifiers.platform || stroke.modifiers.alt => return,
                         _ => match stroke.key_char.as_deref().and_then(|s| s.chars().next()) {
-                            Some(c) => EntryKey::Char(c),
+                            Some(c) => TypedKey::Char(c),
                             None => return,
                         },
                     };
                     cx.stop_propagation();
-                    this.zoom_entry_key(key, window, cx);
+                    this.typed_key(key, window, cx);
                 }))
             })
             .on_action(cx.listener(|this, _: &Open, window, cx| this.prompt_open(window, cx)))
@@ -114,6 +115,8 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ResetCrop, _, cx| this.reset_crop(cx)))
             .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
+            .on_action(cx.listener(|this, _: &TypeCropSize, window, cx| this.begin_typing(Number::CropWidth, window, cx)))
+            .on_action(cx.listener(|this, _: &NextNumber, window, cx| this.next_typed(window, cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| this.save_as(window, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_image(cx)))
@@ -249,6 +252,12 @@ impl Viewer {
         facts.push(("Format", format!("{}{parts}", doc.format.name())));
         if doc.path.is_some() {
             facts.push(("Size", document::format_bytes(doc.stamp.len)));
+        }
+        // As the camera wrote it: turning or cropping the picture doesn't change it.
+        if let Some(shot) = doc.source.exif.as_deref().and_then(exif::shot) {
+            facts.extend([("Taken", shot.taken), ("Camera", shot.camera), ("Exposure", shot.exposure)]
+                .into_iter()
+                .filter_map(|(what, value)| Some((what, value?))));
         }
         if doc.source.cut_short && !doc.own {
             facts.push(("Cut short", "The end is missing".to_string()));
