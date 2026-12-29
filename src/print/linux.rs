@@ -9,26 +9,34 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context as _, Result, bail};
+use ashpd::WindowIdentifier;
 use ashpd::zbus::{
     self, Connection, Proxy,
     export::{futures_core::Stream, serde::Serialize},
     zvariant::{DynamicType, Fd, OwnedValue, Value},
 };
 use gpui::Window;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 use super::pdf::{self, Paper};
 use super::{Job, Outcome};
 
 const NO_PRINTER: &str = "No printer is set up on this computer. Add one in the system's settings.";
 
-/// The window the dialog belongs to. The portal gets by without it, and GPUI 0.2
-/// can't tell which it is on X11.
+/// The window the dialog belongs to. The portal gets by without it.
 #[derive(Clone, Copy)]
-pub struct Owner;
+pub struct Owner(Option<(RawWindowHandle, RawDisplayHandle)>);
 
 impl Owner {
-    pub fn of(_: &Window) -> Owner {
-        Owner
+    pub fn of(window: &Window) -> Owner {
+        let window_handle = HasWindowHandle::window_handle(window).ok().map(|handle| handle.as_raw());
+        Owner(window_handle.zip(HasDisplayHandle::display_handle(window).ok().map(|handle| handle.as_raw())))
+    }
+
+    /// What the portal calls it, for as long as this is kept.
+    async fn identifier(self) -> Option<WindowIdentifier> {
+        let (window, display) = self.0?;
+        WindowIdentifier::from_raw_handle(&window, Some(&display)).await
     }
 }
 
@@ -38,11 +46,13 @@ type Answers = HashMap<String, OwnedValue>;
 /// What a request to the portal ends with when all went well.
 const DONE: u32 = 0;
 
-pub async fn print(job: &Job, _: Owner) -> Result<Outcome> {
+pub async fn print(job: &Job, owner: Owner) -> Result<Outcome> {
     // No desktop portal, or one that can't print: straight to CUPS.
     let Ok(bus) = Connection::session().await else { return Ok(Outcome::Choose(printers()?)) };
+    let owner = owner.identifier().await;
+    let parent = owner.as_ref().map(ToString::to_string).unwrap_or_default();
     let asked = request(&bus, "PreparePrint", Options::from([("modal", true.into())]), |options| {
-        ("", &job.title, Options::new(), Options::new(), options)
+        (&parent, &job.title, Options::new(), Options::new(), options)
     });
     let Ok((ended, answers)) = asked.await else { return Ok(Outcome::Choose(printers()?)) };
     let token = answers.get("token").and_then(|token| u32::try_from(token).ok());
@@ -55,7 +65,7 @@ pub async fn print(job: &Job, _: Owner) -> Result<Outcome> {
         .and_then(|()| file.rewind())
         .context("Can't write the page")?;
     let options = Options::from([("token", token.into()), ("modal", true.into())]);
-    match request(&bus, "Print", options, |options| ("", &job.title, Fd::from(&file), options)).await {
+    match request(&bus, "Print", options, |options| (&parent, &job.title, Fd::from(&file), options)).await {
         // KDE's portal takes the exit code of `lpr` for its answer, and that is
         // 0, "failed", when all went well.
         Ok((ended, _)) if ended == DONE || on_kde() => Ok(Outcome::Sent),

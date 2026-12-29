@@ -309,23 +309,19 @@ impl Picture {
 
     /// The picture with only what showing it fitted into `fit` (device
     /// pixels) needs: the smallest texture at least as wide as it appears
-    /// there, and smaller ones for a smaller window. The others are let go, and
-    /// returned so ones already uploaded can be freed. Unchanged if it would
-    /// need the full-size texture anyway.
-    pub fn trimmed(&self, fit: (u32, u32)) -> (Picture, Vec<Arc<RenderImage>>) {
+    /// there, and smaller ones for a smaller window. Unchanged if it would need
+    /// the full-size texture anyway.
+    pub fn trimmed(&self, fit: (u32, u32)) -> Picture {
         let shown = fitted_size(self.size, fit).0;
         let first = self.levels.iter().rposition(|level| level_size(level).0 >= shown).unwrap_or(0);
         if first == 0 {
-            return (self.clone(), Vec::new());
+            return self.clone();
         }
         // One hardly smaller than the first is no use. The last always stays: see `same`.
         let (width, last) = (level_size(&self.levels[first]).0, self.levels.len() - 1);
-        let (mut levels, mut gone) = (Vec::new(), self.levels[..first].to_vec());
-        for (i, level) in self.levels.iter().enumerate().skip(first) {
-            let useful = i == first || i == last || level_size(level).0 * 4 <= width * 3;
-            if useful { levels.push(level.clone()) } else { gone.push(level.clone()) }
-        }
-        (Picture { levels, partial: true, ..self.clone() }, gone)
+        let useful = |i: usize| i == first || i == last || level_size(&self.levels[i]).0 * 4 <= width * 3;
+        let levels = (first..=last).filter(|&i| useful(i)).map(|i| self.levels[i].clone()).collect();
+        Picture { levels, partial: true, ..self.clone() }
     }
 
     /// Whether showing it fitted into `fit` could do with less than is here.
@@ -860,18 +856,17 @@ mod tests {
     fn trimming_keeps_what_fitting_on_screen_needs() {
         let picture = Picture::new(&picture_of(400, 200));
         // Fitted into 150×1000 it shows 150 wide: the 200 px level and below stay.
-        let (trimmed, dropped) = picture.trimmed((150, 1000));
+        let trimmed = picture.trimmed((150, 1000));
         let widths = |p: &Picture| p.levels.iter().map(|l| l.size(0).width.0).collect::<Vec<_>>();
         assert_eq!(widths(&trimmed), [200, 100]);
-        assert_eq!(dropped.len(), 1);
         assert!(trimmed.partial && trimmed.same(&picture));
         assert_eq!(trimmed.size(), (400, 200));
         // Turned from those alone, it still knows its size.
         let turned = trimmed.posed(Turn::Right.into());
         assert_eq!((turned.size(), widths(&turned)), ((200, 400), vec![100, 50]));
         // A window as large as the image keeps it whole.
-        let (whole, dropped) = picture.trimmed((1000, 1000));
-        assert!(!whole.partial && dropped.is_empty());
+        let whole = picture.trimmed((1000, 1000));
+        assert!(!whole.partial);
         assert_eq!(widths(&whole), [400, 200, 100]);
     }
 
@@ -881,18 +876,18 @@ mod tests {
         let widths = |p: &Picture| p.levels.iter().map(|l| level_size(l).0).collect::<Vec<_>>();
         let fitted = picture.fitted((151, 1000));
         assert_eq!((widths(&fitted), fitted.partial), (vec![400, 200, 151, 100], false));
-        // Half of 151 is 75.5: sides are rounded up, as GPUI does.
+        // Half of 151 is 75.5: sides are rounded up, as they are painted.
         assert_eq!(level_size(fitted.level_for(150.6)), (151, 76));
         assert_eq!(fitted.image(), picture.image());
         // Not made twice, and never larger than the image.
         assert_eq!(widths(&fitted.fitted((151, 1000))), widths(&fitted));
         assert_eq!(widths(&picture.fitted((900, 900))), widths(&picture));
-        let (trimmed, gone) = fitted.trimmed((151, 1000));
-        assert_eq!((widths(&trimmed), gone.len()), (vec![151, 100], 2));
+        let trimmed = fitted.trimmed((151, 1000));
+        assert_eq!(widths(&trimmed), [151, 100]);
         assert!(trimmed.same(&picture) && fitted.too_much_for((151, 1000)) && !trimmed.too_much_for((151, 1000)));
         // One hardly smaller than what is shown goes too, but never the last.
-        let (trimmed, gone) = picture.fitted((210, 1000)).trimmed((210, 1000));
-        assert_eq!((widths(&trimmed), gone.len()), (vec![210, 100], 2));
+        let trimmed = picture.fitted((210, 1000)).trimmed((210, 1000));
+        assert_eq!(widths(&trimmed), [210, 100]);
     }
 
     #[test]

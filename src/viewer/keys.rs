@@ -3,6 +3,7 @@
 use gpui::{App, KeyBinding, actions};
 
 use crate::family::panel::Shortcuts;
+use crate::family::secondary;
 
 actions!(
     viewer,
@@ -126,29 +127,29 @@ pub fn bind_keys(cx: &mut App) {
     // These also work while Settings is open; nothing else reaches the image then.
     let over = Some("Viewer || Settings");
     cx.bind_keys([
-        KeyBinding::new("secondary-o", Open, ctx),
+        KeyBinding::new(secondary!("o"), Open, ctx),
         KeyBinding::new("left", Prev, ctx),
         KeyBinding::new("right", Next, ctx),
         KeyBinding::new("pageup", Prev, ctx),
         KeyBinding::new("pagedown", Next, ctx),
-        KeyBinding::new("secondary-=", ZoomIn, ctx),
-        KeyBinding::new("secondary--", ZoomOut, ctx),
-        KeyBinding::new("secondary-0", ZoomFit, ctx),
-        KeyBinding::new("secondary-1", ZoomActual, ctx),
+        KeyBinding::new(secondary!("="), ZoomIn, ctx),
+        KeyBinding::new(secondary!("-"), ZoomOut, ctx),
+        KeyBinding::new(secondary!("0"), ZoomFit, ctx),
+        KeyBinding::new(secondary!("1"), ZoomActual, ctx),
         KeyBinding::new("r", RotateCw, ctx),
         KeyBinding::new("shift-r", RotateCcw, ctx),
         KeyBinding::new("h", FlipH, ctx),
         KeyBinding::new("v", FlipV, ctx),
-        KeyBinding::new("secondary-z", Undo, ctx),
-        KeyBinding::new("secondary-shift-z", Redo, ctx),
+        KeyBinding::new(secondary!("z"), Undo, ctx),
+        KeyBinding::new(secondary!("shift-z"), Redo, ctx),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-y", Redo, ctx),
-        KeyBinding::new("secondary-s", Save, ctx),
-        KeyBinding::new("secondary-shift-s", SaveAs, ctx),
-        KeyBinding::new("secondary-c", Copy, ctx),
-        KeyBinding::new("secondary-v", Paste, ctx),
-        KeyBinding::new("secondary-p", Print, ctx),
-        KeyBinding::new("secondary-shift-p", ImagesToPdf, ctx),
+        KeyBinding::new(secondary!("s"), Save, ctx),
+        KeyBinding::new(secondary!("shift-s"), SaveAs, ctx),
+        KeyBinding::new(secondary!("c"), Copy, ctx),
+        KeyBinding::new(secondary!("v"), Paste, ctx),
+        KeyBinding::new(secondary!("p"), Print, ctx),
+        KeyBinding::new(secondary!("shift-p"), ImagesToPdf, ctx),
         KeyBinding::new("delete", DeleteFile, ctx),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-backspace", DeleteFile, ctx),
@@ -162,8 +163,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Escape, over),
         KeyBinding::new("shift-/", ToggleShortcuts, over),
         KeyBinding::new("?", ToggleShortcuts, over),
-        KeyBinding::new("secondary-,", ToggleSettings, over),
-        KeyBinding::new("secondary-q", Quit, None),
-        KeyBinding::new("secondary-w", CloseWindow, None),
+        KeyBinding::new(secondary!(","), ToggleSettings, over),
+        KeyBinding::new(secondary!("q"), Quit, None),
+        KeyBinding::new(secondary!("w"), CloseWindow, None),
     ]);
 }

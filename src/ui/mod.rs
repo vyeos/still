@@ -17,7 +17,6 @@
 
 mod dialog;
 mod dock;
-pub mod leaving;
 mod stage;
 pub mod tiles;
 mod titlebar;
@@ -71,10 +70,10 @@ impl Render for Viewer {
                     match stroke.key.as_str() {
                         "enter" => this.answer_usual(window, cx),
                         "escape" => this.answered(None, window, cx),
-                        "s" if stroke.modifiers.secondary() && stroke.modifiers.shift => {
+                        "s" if stroke.modifiers.secondary(cx) && stroke.modifiers.shift => {
                             this.answer_called("Save as…", window, cx)
                         }
-                        "s" if stroke.modifiers.secondary() => this.answer_called("Save", window, cx),
+                        "s" if stroke.modifiers.secondary(cx) => this.answer_called("Save", window, cx),
                         _ => return,
                     }
                     cx.stop_propagation();
@@ -174,8 +173,7 @@ impl Render for Viewer {
 }
 
 impl Viewer {
-    /// Per-frame bookkeeping before drawing: moving a zoom on, freeing replaced textures, noticing
-    /// full screen, and keeping the window title in step.
+    /// Per-frame bookkeeping before drawing: moving a zoom on, noticing full screen, and keeping the window title in step.
     fn prepare_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.advance_glide(window) {
             window.request_animation_frame();
@@ -188,30 +186,15 @@ impl Viewer {
                 let mut wait = 1000;
                 loop {
                     cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
-                    if !gpui::release_upload_memory() {
+                    if !gpui_renderer_d3d11::release_upload_memory() {
                         break;
                     }
                     wait = 100;
                 }
             }));
         }
-        // Textures that were replaced are no longer in the scene being built: free
-        // their GPU memory, once that is safe (leaving.rs).
         if self.doc.is_none() {
             self.tiles.borrow_mut().clear();
-        }
-        self.retired.extend(self.tiles.borrow_mut().retired());
-        let shown = self.doc.as_ref().map_or(&[][..], |doc| &doc.picture.levels);
-        if let Some(batch) = self.leaving.render(std::mem::take(&mut self.retired), shown) {
-            let viewer = cx.entity().downgrade();
-            window.on_next_frame(move |window, _| {
-                window.on_next_frame(move |window, cx| {
-                    let textures = viewer.update(cx, |viewer, _| viewer.leaving.free(batch)).unwrap_or_default();
-                    for texture in textures {
-                        cx.drop_image(texture, Some(window));
-                    }
-                });
-            });
         }
         let scale = window.scale_factor();
         // Cropping leaves the image less room, for a moment.
@@ -235,7 +218,7 @@ impl Viewer {
             self.chrome_visible = true;
             self.chrome_gen += 1;
             if fullscreen {
-                self.reveal_chrome(cx);
+                self.reveal_chrome(window, cx);
             }
         }
 
@@ -244,11 +227,6 @@ impl Viewer {
             window.set_window_title(&title);
             self.window_title = title;
         }
-    }
-
-    /// Full screen with the controls gone: the cursor goes with them.
-    pub(crate) fn cursor_hidden(&self) -> bool {
-        self.fullscreen && !self.chrome_visible && self.question.is_none()
     }
 
     /// "4032×3024 · JPEG · 2.4 MB"

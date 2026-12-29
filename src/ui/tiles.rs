@@ -104,19 +104,13 @@ pub struct Tiles {
     /// The texture they are cut from.
     of: Option<Arc<RenderImage>>,
     there: HashMap<(u32, u32), Tile>,
-    /// No longer painted, to be freed.
-    retired: Vec<Arc<RenderImage>>,
 }
 
 impl Tiles {
-    pub fn retired(&mut self) -> Vec<Arc<RenderImage>> {
-        std::mem::take(&mut self.retired)
-    }
-
     /// Lets go of everything: another image, or one shown whole.
     pub fn clear(&mut self) {
         self.of = None;
-        self.retired.extend(self.there.drain().map(|(_, tile)| tile.texture));
+        self.there.clear();
     }
 
     /// Paints `picture` into `rect` (logical pixels), as far as `visible` goes.
@@ -135,7 +129,8 @@ impl Tiles {
         let (w, h) = level_size(level);
         if w.max(h) <= MAX_WHOLE {
             self.clear();
-            let _ = window.paint_image(rect, Corners::default(), level.clone(), 0, false);
+            let rect = on_whole_pixels(rect, scale);
+            let _ = window.paint_image(rect, rect, Corners::default(), level.clone(), 0, false);
             return false;
         }
         if self.of.as_ref().is_none_or(|of| !Arc::ptr_eq(of, level)) {
@@ -178,7 +173,7 @@ impl Tiles {
                     let (x, y) = (row.span(cell.0), column.span(cell.1));
                     let texture = cut(level, x.clone(), y.clone());
                     let tile = Tile { x, y, overlap: (row.overlap, column.overlap), texture };
-                    self.retired.extend(self.there.insert(cell, tile).map(|old| old.texture));
+                    self.there.insert(cell, tile);
                 } else {
                     missing = true;
                 }
@@ -194,15 +189,24 @@ impl Tiles {
                 None => (base, image),
             };
             window.with_content_mask(Some(ContentMask { bounds: place }), |window| {
-                let _ = window.paint_image(bounds, Corners::default(), texture.clone(), 0, false);
+                let _ = window.paint_image(bounds, bounds, Corners::default(), texture.clone(), 0, false);
             });
         }
         if self.there.len() > KEPT {
-            let gone = self.there.extract_if(|cell, _| !across.contains(&cell.0) || !down.contains(&cell.1));
-            self.retired.extend(gone.map(|(_, tile)| tile.texture));
+            self.there.retain(|cell, _| across.contains(&cell.0) && down.contains(&cell.1));
         }
         missing
     }
+}
+
+/// `rect` with its size rounded up to whole pixels of the screen: exactly what a
+/// texture made for it holds (see [`Picture::fitted`]), so each of its pixels is
+/// one of the screen's. GPUI would round every edge by itself.
+fn on_whole_pixels(rect: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    // A hair off a whole number is only rounding.
+    let down = |v: Pixels| px((f32::from(v) * scale + 0.01).floor() / scale);
+    let up = |v: Pixels| px((f32::from(v) * scale - 0.01).ceil() / scale);
+    Bounds::new(rect.origin.map(down), rect.size.map(up))
 }
 
 /// A part of a texture as one of its own.

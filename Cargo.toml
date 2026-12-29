@@ -2,6 +2,8 @@
 name = "still"
 version = "2.2.0"
 edition = "2024"
+# GPUI 0.3 uses `std::mem::DropGuard`, new in this one.
+rust-version = "1.101"
 description = "Still: a minimal, fast image viewer"
 license = "MIT"
 repository = "https://github.com/vyeos/still"
@@ -13,8 +15,10 @@ arboard = { version = "3.6", features = ["wayland-data-control"] }
 # AVIF, decoded in Rust (src/avif.rs). See patches/README.md.
 avif-decode = "3"
 bytemuck = "1"
-flume = { version = "0.11", default-features = false, features = ["async"] }
-gpui = "0.2.2"
+flume = { version = "0.12", default-features = false, features = ["async"] }
+gpui = "0.3.0"
+# Opens the windows: GPUI for this system (Direct3D, Metal or Vulkan).
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "rayon"] }
 # Color profiles to sRGB (src/color.rs); `image` uses it too.
 moxcms = "0.8"
@@ -22,7 +26,7 @@ moxcms = "0.8"
 raw-window-handle = "0.6"
 rayon = "1"
 # Checks downloaded updates against the release's SHA256SUMS (src/family/update.rs).
-sha2 = "0.10"
+sha2 = "0.11"
 # The text box (src/family/input.rs).
 unicode-segmentation = "1"
 # JPEG at a fraction of its size, and straight into the order the screen takes
@@ -36,8 +40,11 @@ zune-jpeg = "0.5.17"
 trash = { version = "5.4.2", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 
 [target.'cfg(windows)'.dependencies]
-# HEIC through WIC (src/heic.rs) and printing (src/print/windows.rs).
-windows = { version = "0.61", features = [
+# GPUI's Direct3D part, to give memory back. See patches/README.md.
+gpui_renderer_d3d11 = "0.3.0"
+# HEIC through WIC (src/heic.rs) and printing (src/print/windows.rs), with the
+# version GPUI uses.
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
@@ -48,10 +55,11 @@ windows = { version = "0.61", features = [
 ] }
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
-# Printing through the desktop's portal (src/print/linux.rs).
-ashpd = { version = "0.12", default-features = false, features = ["async-std"] }
+# Printing through the desktop's portal (src/print/linux.rs), with the version
+# GPUI uses.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "raw_handle"] }
 # Finds libheif when a HEIC photo is opened (src/heic.rs).
-libloading = "0.8"
+libloading = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -66,7 +74,7 @@ objc2-image-io = { version = "0.3", default-features = false, features = ["std",
 # Rasterise the logo SVGs into the app icon (see build.rs).
 embed-resource = "3"
 ico = "0.6"
-resvg = "0.45"
+resvg = "0.51"
 
 [dev-dependencies]
 # Makes files of several pages for the tests.
@@ -89,5 +97,4 @@ opt-level = 2
 # See patches/README.md.
 [patch.crates-io]
 avif-decode = { path = "patches/avif-decode" }
-gpui = { path = "patches/gpui" }
-xattr = { path = "patches/xattr" }
+gpui_renderer_d3d11 = { path = "patches/gpui_renderer_d3d11" }

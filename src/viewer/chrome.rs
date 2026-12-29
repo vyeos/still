@@ -7,6 +7,7 @@ use gpui::*;
 
 use super::Viewer;
 use crate::family::panel::Page;
+use crate::platform;
 
 const CHROME_HIDE_AFTER: Duration = Duration::from_millis(2200);
 /// How long a message stays: one that says what just happened, and one that
@@ -76,7 +77,7 @@ impl Viewer {
     }
 
     /// Full screen only: shows the controls and restarts the hide countdown.
-    pub(crate) fn reveal_chrome(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reveal_chrome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.fullscreen {
             return;
         }
@@ -86,9 +87,9 @@ impl Viewer {
             cx.notify();
         }
         self.last_poke = Instant::now();
-        self.hide_task = Some(cx.spawn(async move |this, cx| {
+        self.hide_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(CHROME_HIDE_AFTER).await;
-            this.update(cx, |viewer, cx| {
+            this.update_in(cx, |viewer, window, cx| {
                 let idle = viewer.fullscreen
                     && !viewer.controls_hovered
                     && !viewer.info_open
@@ -100,6 +101,8 @@ impl Viewer {
                 if idle && viewer.chrome_visible {
                     viewer.chrome_visible = false;
                     viewer.chrome_gen += 1;
+                    // The cursor goes with them, once this view is free again.
+                    window.defer(cx, platform::hide_cursor);
                     cx.notify();
                 }
             })

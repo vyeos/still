@@ -41,7 +41,6 @@ use crate::document::{self, Edit, Picture, Pose};
 use crate::family::panel::{Closed, Settings};
 use crate::source::{Cancel, Decoded, Format, Source, Stamp};
 use crate::trash::Trashed;
-use crate::ui::leaving::Leaving;
 use crate::ui::tiles::Tiles;
 
 pub use ask::Question;
@@ -137,15 +136,12 @@ impl Doc {
             && self.picture.too_much_for(fit)
     }
 
-    /// Lets go of them: `fitted` is the picture made for `fit`. Returns the ones
-    /// that may have been on screen, to be freed.
-    fn shed(&mut self, fitted: &Picture, fit: (u32, u32)) -> Vec<Arc<RenderImage>> {
-        let (picture, gone) = fitted.trimmed(fit);
-        self.picture = picture;
+    /// Lets go of them: `fitted` is the picture made for `fit`.
+    fn shed(&mut self, fitted: &Picture, fit: (u32, u32)) {
+        self.picture = fitted.trimmed(fit);
         self.whole = None;
         self.kept.clear();
         self.want_whole = false;
-        gone
     }
 
     /// The frame shown, for an animation.
@@ -224,10 +220,6 @@ pub struct Viewer {
     pub(crate) question: Option<Question>,
     /// Files moved to the trash, the latest last, to bring back.
     pub(crate) deleted: Vec<Trashed>,
-    /// Textures no longer shown, up to the next render. Then they are `leaving`,
-    /// and freed from the GPU atlas shortly after.
-    pub(crate) retired: Vec<Arc<RenderImage>>,
-    pub(crate) leaving: Leaving,
     /// The parts of a very large image that are in view.
     pub(crate) tiles: Rc<RefCell<Tiles>>,
 
@@ -312,8 +304,6 @@ impl Viewer {
             save_next: None,
             question: None,
             deleted: Vec::new(),
-            retired: Vec::new(),
-            leaving: Leaving::default(),
             tiles: Rc::default(),
             zoom: None,
             glide: None,

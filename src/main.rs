@@ -43,7 +43,7 @@ mod viewer;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
+    App, AppContext, Bounds, Global, QuitMode, TitlebarOptions, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, point,
     px, size,
 };
 
@@ -62,7 +62,7 @@ const WINDOW: (f32, f32) = (1120., 740.);
 fn main() {
     // The slowest part of coming up, so it goes first (see patches/README.md).
     #[cfg(windows)]
-    gpui::start_graphics();
+    gpui_renderer_d3d11::start_graphics();
     family::free_large_buffers_at_once();
 
     // Images opened while Still runs go to the one running.
@@ -74,7 +74,8 @@ fn main() {
     // Decoding starts before anything else: the window takes a while to come up.
     let first = launch.paths.first().map(|path| Prefetched::start(path.clone(), viewer::first_fit(WINDOW)));
 
-    let app = Application::new().with_assets(Assets);
+    // Still says itself when to quit: see `quit_without_windows`.
+    let app = gpui_platform::application().with_assets(Assets).with_quit_mode(QuitMode::Explicit);
 
     // On macOS, "Open with Still" and double-clicking an image arrive as an
     // event, not as an argument.
@@ -97,21 +98,30 @@ fn main() {
         cx.on_action(|_: &viewer::Quit, cx| quit::quit(cx));
         // What was copied stays in the clipboard where the system can take it over.
         cx.on_app_quit(|_| async { clipboard::close() }).detach();
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+        cx.set_global(WindowsToCome(0));
+        cx.on_window_closed(|cx, _| quit_without_windows(cx)).detach();
 
         open(launch.paths, first, cx);
         cx.spawn(async move |cx| {
             while let Ok(paths) = open_rx.recv_async().await {
-                let _ = cx.update(|cx| open(paths, None, cx));
+                cx.update(|cx| open(paths, None, cx));
             }
         })
         .detach();
     });
+}
+
+/// Windows asked for and not there yet: GPUI opens them a moment later. Another
+/// one may be closed meanwhile.
+struct WindowsToCome(usize);
+
+impl Global for WindowsToCome {}
+
+/// Closing the last window quits, on macOS too.
+fn quit_without_windows(cx: &mut App) {
+    if cx.windows().is_empty() && cx.global::<WindowsToCome>().0 == 0 {
+        cx.quit();
+    }
 }
 
 /// Shows `paths`, each in a window of its own; without any, an empty window.
@@ -151,7 +161,7 @@ fn show(path: Option<PathBuf>, prefetched: Option<Prefetched>, cx: &mut App) {
 
     let mut bounds = Bounds::centered(None, size(px(WINDOW.0), px(WINDOW.1)), cx);
     // Not exactly over the others.
-    let step = px(28.) * (windows.len() % 6) as f32;
+    let step = px(28.) * ((windows.len() + cx.global::<WindowsToCome>().0) % 6) as f32;
     bounds.origin += point(step, step);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -168,10 +178,11 @@ fn show(path: Option<PathBuf>, prefetched: Option<Prefetched>, cx: &mut App) {
         ..Default::default()
     };
     let initial = prefetched.or_else(|| path.map(|path| Prefetched::start(path, viewer::first_fit(WINDOW))));
-    let opened = cx.open_window(options, |window, cx| {
+    cx.global_mut::<WindowsToCome>().0 += 1;
+    let opening = cx.open_window(options, |window, cx| {
         let view = cx.new(|cx| Viewer::new(initial, window, cx));
         let focus = view.read(cx).focus_handle.clone();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         // The close button and Alt F4 ask about unsaved edits first, and so do
         // quitting and an update.
         let viewer = view.downgrade();
@@ -184,12 +195,18 @@ fn show(path: Option<PathBuf>, prefetched: Option<Prefetched>, cx: &mut App) {
         });
         view
     });
-    match opened {
-        Ok(window) => {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-        }
-        // Without the first window there is nothing to run for.
-        Err(err) if windows.is_empty() => panic!("failed to open window: {err}"),
-        Err(err) => eprintln!("still: could not open another window: {err}"),
-    }
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            cx.global_mut::<WindowsToCome>().0 -= 1;
+            match opened {
+                Ok(window) => {
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                }
+                Err(err) => eprintln!("still: could not open a window: {err}"),
+            }
+            quit_without_windows(cx);
+        });
+    })
+    .detach();
 }

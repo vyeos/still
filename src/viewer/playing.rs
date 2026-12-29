@@ -118,7 +118,7 @@ impl Viewer {
         // One made just now is caught up with as ever.
         let behind = doc.history != edits;
         self.running = None;
-        self.show_edited(edits, picture);
+        self.show_edited(edits, picture, cx);
         if behind {
             self.catch_up(cx);
         }

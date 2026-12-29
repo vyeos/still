@@ -43,7 +43,6 @@ impl Viewer {
             None if pannable => CursorStyle::OpenHand,
             None => CursorStyle::Arrow,
         };
-        let cursor = if self.cursor_hidden() { CursorStyle::None } else { cursor };
         let fullscreen = self.fullscreen;
         let dock = if theme::islands() && !fullscreen { self.render_dock(window, cx) } else { None };
         // Messages keep clear of the full-screen title bar.
@@ -77,7 +76,7 @@ impl Viewer {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| this.right_down(event, window, cx)),
             )
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| this.scrolled(event, window, cx)))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| this.scrolled(event, window, cx)))
             // The image is painted straight into its rect, from the display texture closest
             // to its on-screen size (see `tiles`), once the stage and the dock have their places.
             .child(watch)

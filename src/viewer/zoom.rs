@@ -201,7 +201,7 @@ impl Viewer {
         let Some(now) = self.layout_now(window) else { return };
         self.zoom_entry = Some(ZoomEntry { text: format_percent(self.zoom_goal(&now)), fresh: true });
         // Keys reach the entry through the focused stage.
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
