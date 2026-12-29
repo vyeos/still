@@ -22,4 +22,4 @@
     rest of the app starts (`directx_devices.rs`). The driver takes 130 to
     160 ms for it.
 
-  The copy is the same as in Leaf. Drop the patch once GPUI does this itself.
+  Drop the patch once GPUI does this itself.
