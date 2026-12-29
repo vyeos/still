@@ -7,7 +7,7 @@ use gpui::*;
 
 use super::crop_mode::{HANDLE_REACH, crop_to_screen, screen_to_image, to_f32};
 use super::keys::{
-    COPY_KEYS, Copy, DELETE_KEYS, DELETE_TO, DeleteFile, ImagesToPdf, OPEN_KEYS, Open, PASTE_KEYS, PDF_KEYS,
+    COPY_KEYS, Copy, DELETE_KEYS, DELETE_TO, DeleteFile, FlipH, FlipV, ImagesToPdf, OPEN_KEYS, Open, PASTE_KEYS, PDF_KEYS,
     PRINT_KEYS, Paste, Print, RotateCcw, RotateCw, SAVE_AS_KEYS, SaveAs, ToggleCrop,
 };
 use super::{Drag, Status, Viewer};
@@ -60,29 +60,69 @@ impl Viewer {
         }
         self.drag = None;
         self.info_open = false;
-        let ready = self.ready();
-        let file = self.path.is_some() && !matches!(self.status, Status::Loading);
         let mut items = Vec::new();
         if self.doc.is_some() {
+            let ready = self.ready();
+            items.extend(self.output_items());
             items.extend([
-                menu::action("Copy", Copy).keys(COPY_KEYS).enabled(ready),
-                menu::action("Print…", Print).keys(PRINT_KEYS).enabled(ready),
-                menu::action("Save as…", SaveAs).keys(SAVE_AS_KEYS).enabled(ready),
                 menu::separator(),
-                menu::action("Rotate right", RotateCw).keys("R").enabled(ready),
                 menu::action("Rotate left", RotateCcw).keys("Shift R").enabled(ready),
-                menu::action("Crop", ToggleCrop).keys("C").enabled(ready),
-                menu::separator(),
+                menu::action("Rotate right", RotateCw).keys("R").enabled(ready),
             ]);
+            items.extend(self.flip_items());
+            items.extend([menu::action("Crop", ToggleCrop).keys("C").enabled(ready), menu::separator()]);
         }
         items.push(menu::action("Open…", Open).keys(OPEN_KEYS));
         items.push(menu::action("Paste", Paste).keys(PASTE_KEYS));
         items.push(menu::action("Images to PDF…", ImagesToPdf).keys(PDF_KEYS));
-        if self.path.is_some() {
-            items.push(menu::separator());
-            items.push(menu::action(DELETE_TO, DeleteFile).keys(DELETE_KEYS).enabled(file));
-        }
+        items.extend(self.delete_items());
         menu::show(event.position, items, window, cx);
+    }
+
+    /// The dock's More button: what the dock has no button for.
+    pub(crate) fn show_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut items = Vec::new();
+        // Its place in the dock is Pause's.
+        if self.doc.as_ref().is_some_and(|d| d.playing.is_some()) {
+            items.push(menu::action("Rotate left", RotateCcw).keys("Shift R").enabled(self.ready()));
+        }
+        items.extend(self.flip_items());
+        items.push(menu::separator());
+        items.extend(self.output_items());
+        items.push(menu::action("Images to PDF…", ImagesToPdf).keys(PDF_KEYS));
+        let delete = self.delete_items();
+        let separators = if delete.is_empty() { 1 } else { 2 };
+        items.extend(delete);
+        // Up from the dock, clear of its island: a menu opens downward from where
+        // it is put, so that is its height above.
+        let rows = (items.len() - separators) as f32;
+        let height = rows * MENU_ROW + separators as f32 * MENU_GAP + MENU_EDGE;
+        menu::show(self.more.get().origin - point(px(6.), px(height + 13.)), items, window, cx);
+    }
+
+    fn output_items(&self) -> [menu::Item; 3] {
+        let ready = self.ready();
+        [
+            menu::action("Copy", Copy).keys(COPY_KEYS).enabled(ready),
+            menu::action("Print…", Print).keys(PRINT_KEYS).enabled(ready),
+            menu::action("Save as…", SaveAs).keys(SAVE_AS_KEYS).enabled(ready),
+        ]
+    }
+
+    fn flip_items(&self) -> [menu::Item; 2] {
+        let ready = self.ready();
+        [
+            menu::action("Flip horizontally", FlipH).keys("H").enabled(ready),
+            menu::action("Flip vertically", FlipV).keys("V").enabled(ready),
+        ]
+    }
+
+    fn delete_items(&self) -> Vec<menu::Item> {
+        if self.path.is_none() {
+            return Vec::new();
+        }
+        let there = !matches!(self.status, Status::Loading);
+        vec![menu::separator(), menu::action(DELETE_TO, DeleteFile).keys(DELETE_KEYS).enabled(there)]
     }
 
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,6 +230,12 @@ impl Viewer {
         touchpad
     }
 }
+
+/// How high a menu is: its rows, the room between groups, and around them (as
+/// `kit::menu` and its rows have it).
+const MENU_ROW: f32 = 30.;
+const MENU_GAP: f32 = 9.;
+const MENU_EDGE: f32 = 14.;
 
 /// Zoom per line of a mouse wheel. Systems send three lines a notch unless set
 /// otherwise, so a notch is about a quarter in or out.

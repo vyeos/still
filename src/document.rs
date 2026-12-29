@@ -334,6 +334,11 @@ impl Picture {
         self.size
     }
 
+    /// Whether parts of it may be see-through.
+    pub fn has_alpha(&self) -> bool {
+        self.color.has_alpha()
+    }
+
     /// What it takes in memory.
     pub fn bytes(&self) -> usize {
         self.levels.iter().map(|l| l.as_bytes(0).map_or(0, <[u8]>::len)).sum()

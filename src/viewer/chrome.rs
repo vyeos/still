@@ -20,13 +20,24 @@ impl Viewer {
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.info_open {
             self.info_open = false;
+            self.reveal_chrome(window, cx);
         } else if self.settings_open {
             self.settings_open = false;
         } else if self.crop.is_some() {
-            self.crop = None;
-            self.drag = None;
+            self.cancel_crop(cx);
         } else if window.is_fullscreen() {
             window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    /// Opens or closes the panel under the file's name. In full screen the name
+    /// is on the controls, which come up for it.
+    pub(crate) fn toggle_info(&mut self, cx: &mut Context<Self>) {
+        self.info_open = !self.info_open && (self.doc.is_some() || self.path.is_some());
+        if self.info_open && !self.chrome_visible {
+            self.chrome_visible = true;
+            self.chrome_gen += 1;
         }
         cx.notify();
     }

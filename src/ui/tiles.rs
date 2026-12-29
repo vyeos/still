@@ -202,7 +202,7 @@ impl Tiles {
 /// `rect` with its size rounded up to whole pixels of the screen: exactly what a
 /// texture made for it holds (see [`Picture::fitted`]), so each of its pixels is
 /// one of the screen's. GPUI would round every edge by itself.
-fn on_whole_pixels(rect: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+pub fn on_whole_pixels(rect: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     // A hair off a whole number is only rounding.
     let down = |v: Pixels| px((f32::from(v) * scale + 0.01).floor() / scale);
     let up = |v: Pixels| px((f32::from(v) * scale - 0.01).ceil() / scale);

@@ -1,16 +1,30 @@
 //! Crop mode: the crop rectangle, its aspect ratio, and the conversions between
 //! screen and image pixels. The rectangle geometry itself is in [`crate::crop`].
 
+use std::time::{Duration, Instant};
+
 use gpui::*;
 
-use super::Viewer;
+use super::{Drag, Viewer};
 use crate::crop::{self, Aspect, Rect};
 use crate::document::Edit;
+use crate::theme;
 
 /// How far from a crop edge or corner (logical pixels) the pointer still grabs it.
-pub const HANDLE_REACH: f32 = 10.;
+pub const HANDLE_REACH: f32 = 12.;
 /// Space around the image in crop mode, so handles at the edges stay reachable.
 pub const CROP_INSET: f32 = 28.;
+
+/// How long the thirds take to come and go with a drag.
+const GRIP_FOR: Duration = Duration::from_millis(140);
+
+/// A crop starts from, and is cut from, the picture with all the edits. Asked
+/// for a moment too early, it waits for that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Start,
+    Apply,
+}
 
 /// Crop mode: the rectangle (image pixels) and how it is constrained.
 #[derive(Clone, Copy)]
@@ -59,7 +73,11 @@ impl Viewer {
             self.cancel_crop(cx);
             return;
         }
-        if !self.ready() || self.busy() {
+        if !self.ready() {
+            return;
+        }
+        if self.busy() {
+            self.crop_next = Some(Next::Start);
             return;
         }
         let bounds = self.image_bounds();
@@ -76,8 +94,49 @@ impl Viewer {
     /// Leaves crop mode without cropping.
     pub(crate) fn cancel_crop(&mut self, cx: &mut Context<Self>) {
         self.crop = None;
+        self.crop_next = None;
         self.drag = None;
         cx.notify();
+    }
+
+    /// All of the image again, in any shape.
+    pub(crate) fn reset_crop(&mut self, cx: &mut Context<Self>) {
+        let bounds = self.image_bounds();
+        if let Some(crop) = self.crop.as_mut() {
+            (crop.rect, crop.aspect) = (Rect::full(bounds), Aspect::Free);
+            crop.portrait = bounds.1 > bounds.0;
+            self.drag = None;
+            cx.notify();
+        }
+    }
+
+    /// The picture has caught up: on with what had to wait for it.
+    pub(super) fn crop_after_edits(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        match self.crop_next.take() {
+            Some(Next::Start) if self.crop.is_none() => self.toggle_crop(cx),
+            Some(Next::Apply) => self.apply_crop(cx),
+            _ => {}
+        }
+    }
+
+    /// How far the look of a crop that is being dragged has come in, 0 to 1.
+    /// Asks for the frames it needs to get there.
+    pub(crate) fn crop_held(&mut self, window: &Window) -> f32 {
+        let held = matches!(self.drag, Some(Drag::Crop { .. } | Drag::CropNew { .. }));
+        if held != self.crop_grip.0 {
+            self.crop_grip = (held, Some(Instant::now()));
+        }
+        let t = match self.crop_grip.1 {
+            Some(since) if !theme::still() && since.elapsed() < GRIP_FOR => {
+                window.request_animation_frame();
+                since.elapsed().as_secs_f32() / GRIP_FOR.as_secs_f32()
+            }
+            _ => 1.,
+        };
+        if held { t } else { 1. - t }
     }
 
     pub(crate) fn set_crop_rect(&mut self, rect: Rect, cx: &mut Context<Self>) {
@@ -116,6 +175,7 @@ impl Viewer {
         let Some(crop) = self.crop else { return };
         // The rectangle is in pixels of the picture shown.
         if self.busy() {
+            self.crop_next = Some(Next::Apply);
             return;
         }
         let Some(size) = self.doc.as_ref().map(|d| d.picture.size()) else { return };
@@ -126,7 +186,7 @@ impl Viewer {
             self.glide = None;
             self.zoom = None;
             self.edit(Edit::Crop { x, y, w, h }, cx);
-            self.show_osd(format!("Cropped to {w}×{h}"), cx);
+            self.show_osd(format!("Cropped to {w} × {h}"), cx);
         }
         cx.notify();
     }

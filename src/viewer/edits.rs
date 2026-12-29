@@ -155,6 +155,7 @@ impl Viewer {
                     Err(err) => viewer.cannot_edit(err, cx),
                 }
                 viewer.catch_up(cx);
+                viewer.crop_after_edits(cx);
                 cx.notify();
             })
             .ok();

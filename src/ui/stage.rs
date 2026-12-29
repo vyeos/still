@@ -7,15 +7,19 @@ use gpui::{prelude::*, *};
 
 use crate::assets::LOGO;
 use crate::crop::{Handle, Rect};
-use crate::family::kit::{self, Kind, TITLEBAR_H, button, hint, mono};
+use crate::family::focus::{control, ring};
+use crate::family::kit::{
+    self, ISLAND_GAP, Kind, SHOW_IN_FOLDER, TITLEBAR_H, button, card, hint, keys, one_line,
+};
 use crate::family::panel::Page;
-use crate::theme;
+use crate::theme::{self, fs, r, round};
+use crate::ui::tiles::on_whole_pixels;
 use crate::viewer::crop_mode::crop_to_screen;
-use crate::viewer::keys::{OPEN_KEYS, PDF_KEYS};
+use crate::viewer::keys::{OPEN_KEYS, PASTE_KEYS, PDF_KEYS};
 use crate::viewer::zoom::layout;
 use crate::viewer::{Drag, Status, Viewer};
 
-const FORMATS: &str = "PNG  JPEG  HEIC  AVIF  WEBP  GIF  TIFF  BMP  ICO";
+const FORMATS: &str = "PNG, JPEG, HEIC, AVIF, WebP, GIF, TIFF, BMP and ICO";
 
 impl Viewer {
     pub(crate) fn render_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -42,6 +46,13 @@ impl Viewer {
             None if crop.is_some() => self.crop_hover.map_or(CursorStyle::Crosshair, handle_cursor),
             None if pannable => CursorStyle::OpenHand,
             None => CursorStyle::Arrow,
+        };
+        let alpha = self.doc.as_ref().is_some_and(|d| d.picture.has_alpha());
+        let held = self.crop_held(window);
+        let at = match self.drag {
+            Some(Drag::Crop { handle, .. }) => Some(handle),
+            Some(_) => None,
+            None => self.crop_hover,
         };
         let fullscreen = self.fullscreen;
         let dock = if theme::islands() && !fullscreen { self.render_dock(window, cx) } else { None };
@@ -87,13 +98,17 @@ impl Viewer {
                         let Some(picture) = picture else { return };
                         let scale = window.scale_factor();
                         let area = clear.area(stage.get(), dock_cell.get());
-                        let at = layout(area, picture.size(), view, scale);
-                        if tiles.borrow_mut().paint(&picture, at.rect, stage.get(), view.gliding, window) {
+                        let at_rect = layout(area, picture.size(), view, scale).rect;
+                        if alpha {
+                            paint_squares(window, on_whole_pixels(at_rect, scale));
+                        }
+                        if tiles.borrow_mut().paint(&picture, at_rect, stage.get(), view.gliding, window) {
                             window.request_animation_frame();
                         }
                         if let Some(crop) = crop {
                             let (w, h) = picture.size();
-                            paint_crop(window, at.rect, crop_to_screen(crop.rect, at.rect, (w as f32, h as f32)));
+                            let crop = crop_to_screen(crop.rect, at_rect, (w as f32, h as f32));
+                            paint_crop(window, at_rect, crop, at, held);
                         }
                     },
                 )
@@ -114,15 +129,16 @@ impl Viewer {
             // While a file is held over the window. Being a group gives it a place
             // to notice the pointer in.
             .child(
-                div()
-                    .group("drop")
-                    .absolute()
-                    .inset_0()
-                    .border_2()
-                    .border_color(gpui::transparent_black())
-                    .drag_over::<ExternalPaths>(|style, _, _, _| {
-                    style.border_color(theme::accent()).bg(theme::accent_subtle())
-                }),
+                div().group("drop").absolute().inset_0().p(px(ISLAND_GAP)).child(
+                    div()
+                        .size_full()
+                        .rounded(r(round::CARD))
+                        .border_2()
+                        .border_color(gpui::transparent_black())
+                        .group_drag_over::<ExternalPaths>("drop", |style| {
+                            style.border_color(theme::accent()).bg(theme::accent_subtle())
+                        }),
+                ),
             )
     }
 
@@ -130,19 +146,47 @@ impl Viewer {
         let open = button("open-file", "Open file", Kind::Primary, true)
             .child(hint(OPEN_KEYS, Kind::Primary))
             .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx)));
-        let pdf = button("images-to-pdf", "Images to PDF", Kind::Plain, true)
-            .child(hint(PDF_KEYS, Kind::Plain))
-            .on_click(cx.listener(|this, _, window, cx| this.images_to_pdf(window, cx)));
-        let shortcuts = button("show-shortcuts", "Shortcuts", Kind::Plain, true)
-            .child(hint("?", Kind::Plain))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(Page::Shortcuts, cx)));
-        let formats = mono(11.).text_center().text_color(theme::text_faint()).child(FORMATS);
+        // The other ways to start, each with its key.
+        let way = |id: &'static str, what: &'static str, combo: &'static str| {
+            control(div().id(id), ring(0., 10.))
+                .h(px(36.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .rounded(r(round::ROW))
+                .cursor_pointer()
+                .text_color(theme::text_muted())
+                .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                .active(|s| s.bg(theme::active()))
+                .child(one_line(what))
+                .child(keys(combo))
+        };
+        let ways = card()
+            .w_full()
+            .max_w(fs(320.))
+            .p(px(4.))
+            .child(
+                way("paste", "Paste a copied image", PASTE_KEYS)
+                    .on_click(cx.listener(|this, _, window, cx| this.paste_image(window, cx))),
+            )
+            .child(
+                way("images-to-pdf", "Put images in one PDF", PDF_KEYS)
+                    .on_click(cx.listener(|this, _, window, cx| this.images_to_pdf(window, cx))),
+            )
+            .child(
+                way("show-shortcuts", "All shortcuts", "?")
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_settings(Page::Shortcuts, cx))),
+            );
+        let formats = div().text_size(fs(12.)).text_center().text_color(theme::text_faint()).child(FORMATS);
+        let below = div().flex().flex_col().items_center().gap(px(16.)).child(ways).child(formats);
         kit::empty_state(
             LOGO,
             "Open an image",
             "Drop one anywhere in this window, or browse for it.",
-            div().flex().gap(px(8.)).child(open).child(pdf).child(shortcuts),
-            Some(formats.into_any_element()),
+            open,
+            Some(below.into_any_element()),
         )
     }
 
@@ -170,56 +214,87 @@ impl Viewer {
             "Can't open this file",
             self.title.clone(),
             message,
-            button("open-other", "Open another file", Kind::Primary, true)
-                .child(hint(OPEN_KEYS, Kind::Primary))
-                .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+            div()
+                .flex()
+                .gap(px(8.))
+                .when_some(self.path.clone(), |d, path| {
+                    d.child(
+                        button("show-file", SHOW_IN_FOLDER, Kind::Plain, true)
+                            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
+                    )
+                })
+                .child(
+                    button("open-other", "Open another file", Kind::Primary, true)
+                        .child(hint(OPEN_KEYS, Kind::Primary))
+                        .on_click(cx.listener(|this, _, window, cx| this.prompt_open(window, cx))),
+                ),
         )
     }
 }
 
-/// The crop overlay: the image dimmed outside the crop, a hairline frame in the
-/// accent, rule-of-thirds guides, and a handle at each corner and edge.
-fn paint_crop(window: &mut Window, image: Bounds<Pixels>, crop: Rect) {
+/// What a transparent image stands on: squares in two quiet greys, so what is
+/// see-through can be told from what is dark (or light).
+fn paint_squares(window: &mut Window, image: Bounds<Pixels>) {
+    const SIDE: f32 = 10.;
+    let side = SIDE * window.scale_factor();
+    window.paint_quad(fill(image, theme::squares().0));
+    window.paint_quad(fill(image, checkerboard(theme::squares().1, side)));
+}
+
+/// The crop overlay: the image dimmed outside the crop, a thin frame with a
+/// bracket at each corner and a bar on each edge, just outside it. The one
+/// under the pointer (`at`) has the accent. `held` is how far a drag has come
+/// in, 0 to 1: with it the rule of thirds shows, and more of what is cut off.
+fn paint_crop(window: &mut Window, image: Bounds<Pixels>, crop: Rect, at: Option<Handle>, held: f32) {
     let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.))));
     let (ix, iy) = (f32::from(image.origin.x), f32::from(image.origin.y));
     let (iw, ih) = (f32::from(image.size.width), f32::from(image.size.height));
-    let shade = theme::crop_shade();
+    let shade = theme::crop_shade(held);
     window.paint_quad(fill(b(ix, iy, iw, crop.y - iy), shade));
     window.paint_quad(fill(b(ix, crop.bottom(), iw, iy + ih - crop.bottom()), shade));
     window.paint_quad(fill(b(ix, crop.y, crop.x - ix, crop.h), shade));
     window.paint_quad(fill(b(crop.right(), crop.y, ix + iw - crop.right(), crop.h), shade));
 
-    let guide = theme::crop_guide();
-    for i in 1..3 {
-        let t = i as f32 / 3.;
-        window.paint_quad(fill(b(crop.x + crop.w * t, crop.y, 1., crop.h), guide));
-        window.paint_quad(fill(b(crop.x, crop.y + crop.h * t, crop.w, 1.), guide));
+    if held > 0. {
+        let guide = theme::crop_guide(held);
+        for i in 1..3 {
+            let t = i as f32 / 3.;
+            window.paint_quad(fill(b(crop.x + crop.w * t, crop.y, 1., crop.h), guide));
+            window.paint_quad(fill(b(crop.x, crop.y + crop.h * t, crop.w, 1.), guide));
+        }
     }
     window.paint_quad(outline(b(crop.x, crop.y, crop.w, crop.h), theme::crop_frame(), BorderStyle::Solid));
 
-    // Round at the corners, bars along the edges, shorter where the crop is small.
-    const CORNER: f32 = 11.;
-    const BAR: f32 = 7.;
-    let long = |side: f32| (side / 4.).clamp(BAR, 22.);
+    const THICK: f32 = 3.;
+    // Shorter where the crop is small; the bars go first.
+    let arm = |side: f32| (side / 3.).clamp(THICK * 2., 24.);
+    let bar = |side: f32| if side < 90. { 0. } else { 26. };
+    let (left, top, right, bottom) = (crop.x - THICK, crop.y - THICK, crop.right(), crop.bottom());
     let (cx, cy) = crop.center();
-    for (x, y, w, h) in [
-        (cx, crop.y, long(crop.w), BAR),
-        (cx, crop.bottom(), long(crop.w), BAR),
-        (crop.x, cy, BAR, long(crop.h)),
-        (crop.right(), cy, BAR, long(crop.h)),
-        (crop.x, crop.y, CORNER, CORNER),
-        (crop.right(), crop.y, CORNER, CORNER),
-        (crop.x, crop.bottom(), CORNER, CORNER),
-        (crop.right(), crop.bottom(), CORNER, CORNER),
-    ] {
-        let round = px(w.min(h) / 2.);
-        window.paint_quad(quad(
-            b(x - w / 2., y - h / 2., w, h),
-            theme::pill().min(round),
-            theme::crop_frame(),
-            px(1.5),
-            theme::crop_handle_edge(),
-            BorderStyle::Solid,
-        ));
+    let (aw, ah) = (arm(crop.w) + THICK, arm(crop.h));
+    let (bw, bh) = (bar(crop.w), bar(crop.h));
+    let marks = [
+        (Handle::NW, b(left, top, aw, THICK)),
+        (Handle::NW, b(left, crop.y, THICK, ah)),
+        (Handle::NE, b(right + THICK - aw, top, aw, THICK)),
+        (Handle::NE, b(right, crop.y, THICK, ah)),
+        (Handle::SW, b(left, bottom, aw, THICK)),
+        (Handle::SW, b(left, bottom - ah, THICK, ah)),
+        (Handle::SE, b(right + THICK - aw, bottom, aw, THICK)),
+        (Handle::SE, b(right, bottom - ah, THICK, ah)),
+        (Handle::N, b(cx - bw / 2., top, bw, THICK)),
+        (Handle::S, b(cx - bw / 2., bottom, bw, THICK)),
+        (Handle::W, b(left, cy - bh / 2., THICK, bh)),
+        (Handle::E, b(right, cy - bh / 2., THICK, bh)),
+    ];
+    let marks = marks.iter().filter(|(_, mark)| !mark.is_empty());
+    // An edge of their own first, all round each shape: they have to stand out
+    // on a white picture too.
+    for (_, mark) in marks.clone() {
+        window.paint_quad(fill(mark.dilate(px(1.)), theme::crop_edge()));
+    }
+    for (handle, mark) in marks {
+        let color = if at == Some(*handle) { theme::crop_held() } else { theme::crop_mark() };
+        window.paint_quad(fill(*mark, color));
     }
 }

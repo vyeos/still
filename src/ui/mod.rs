@@ -6,7 +6,7 @@
 //! │  stage: the image, crop overlay, empty / error states,   │
 //! │         on-screen message                                │
 //! │                                                          │
-//! │     dock: browse, edit and view islands, or crop's own   │
+//! │     dock: browse, tools and view islands, or crop's own  │
 //! └──────────────────────────────────────────────────────────┘
 //! one bar (the theme's choice): the dock takes a row below the stage
 //! full screen: the title bar's contents and the dock float over the stage (dock)
@@ -31,8 +31,8 @@ use crate::theme;
 use crate::viewer::{Doc, Viewer};
 use crate::viewer::keys::{
     ApplyCrop, CloseWindow, Copy, CycleAspect, DeleteFile, Escape, FlipH, FlipV, ImagesToPdf, Next, Open, Paste, Prev,
-    Print, Redo, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, TogglePlaying, ToggleSettings,
-    ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    Print, Redo, ResetCrop, RotateCcw, RotateCw, Save, SaveAs, SwapAspect, ToggleCrop, ToggleFullscreen, ToggleInfo,
+    TogglePlaying, ToggleSettings, ToggleShortcuts, Undo, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::viewer::zoom::EntryKey;
 
@@ -111,6 +111,7 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &ToggleCrop, _, cx| this.toggle_crop(cx)))
             .on_action(cx.listener(|this, _: &ApplyCrop, _, cx| this.apply_crop(cx)))
+            .on_action(cx.listener(|this, _: &ResetCrop, _, cx| this.reset_crop(cx)))
             .on_action(cx.listener(|this, _: &CycleAspect, _, cx| this.cycle_aspect(cx)))
             .on_action(cx.listener(|this, _: &SwapAspect, _, cx| this.swap_aspect(cx)))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
@@ -121,6 +122,7 @@ impl Render for Viewer {
             .on_action(cx.listener(|this, _: &ImagesToPdf, window, cx| this.images_to_pdf(window, cx)))
             .on_action(cx.listener(|this, _: &DeleteFile, _, cx| this.delete_file(cx)))
             .on_action(cx.listener(|this, _: &TogglePlaying, _, cx| this.toggle_playing(cx)))
+            .on_action(cx.listener(|this, _: &ToggleInfo, _, cx| this.toggle_info(cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleShortcuts, _, cx| this.toggle_settings(Page::Shortcuts, cx)))
@@ -229,28 +231,31 @@ impl Viewer {
         }
     }
 
-    /// "4032×3024 · JPEG · 2.4 MB"
-    pub(crate) fn details(&self) -> Option<String> {
-        let doc = self.doc.as_ref()?;
+    /// What the file info says about the image on screen. Nothing while another
+    /// is being opened.
+    pub(crate) fn facts(&self) -> Vec<(&'static str, String)> {
+        let Some(doc) = self.doc.as_ref().filter(|d| d.path == self.path) else { return Vec::new() };
         let (w, h) = doc.picture.size();
-        let mut parts = vec![format!("{w}×{h}")];
-        parts.push(doc.format.name().to_string());
-        if doc.path.is_some() {
-            parts.push(document::format_bytes(doc.stamp.len));
-        }
+        let mega = w as f64 * h as f64 / 1e6;
+        let mega = if mega < 0.95 { String::new() } else { format!("  ·  {mega:.0} MP") };
         // Saved as something else since, the file holds only what is shown.
-        match if doc.own { Parts::One } else { doc.source.parts } {
-            Parts::One => {}
-            Parts::Frames => parts.push("Animated".to_string()),
-            Parts::Pages(pages) => parts.push(format!("Page 1 of {pages}")),
-            Parts::Sizes(sizes) => parts.push(format!("Largest of {sizes} sizes")),
+        let parts = match if doc.own { Parts::One } else { doc.source.parts } {
+            Parts::One => String::new(),
+            Parts::Frames => ", animated".to_string(),
+            Parts::Pages(pages) => format!(", page 1 of {pages}"),
+            Parts::Sizes(sizes) => format!(", largest of {sizes} sizes"),
+        };
+        let mut facts = vec![("Dimensions", format!("{w} × {h}{mega}"))];
+        facts.push(("Format", format!("{}{parts}", doc.format.name())));
+        if doc.path.is_some() {
+            facts.push(("Size", document::format_bytes(doc.stamp.len)));
         }
         if doc.source.cut_short && !doc.own {
-            parts.push("Cut short".to_string());
+            facts.push(("Cut short", "The end is missing".to_string()));
         }
         if doc.edited() {
-            parts.push("Edited".to_string());
+            facts.push(("Edits", "Not saved".to_string()));
         }
-        Some(parts.join("  ·  "))
+        facts
     }
 }

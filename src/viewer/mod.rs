@@ -239,12 +239,18 @@ pub struct Viewer {
     pub(crate) dock: Rc<Cell<Bounds<Pixels>>>,
     /// The same for the title bar in full screen.
     pub(crate) top: Rc<Cell<Bounds<Pixels>>>,
+    /// The dock's More button: its menu opens over it.
+    pub(crate) more: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) drag: Option<Drag>,
     /// When the wheel last looked like a touchpad, so a whole swipe pans even
     /// if one of its steps happens to look like a mouse wheel notch.
     pub(crate) touchpad_at: Option<Instant>,
     pub(crate) crop: Option<CropState>,
     pub(crate) crop_hover: Option<Handle>,
+    /// Whether the crop is being dragged, and since when (or since when not).
+    pub(crate) crop_grip: (bool, Option<Instant>),
+    /// What was asked for while the picture hadn't caught up with the edits.
+    pub(crate) crop_next: Option<crop_mode::Next>,
 
     /// The file-info panel under the name in the title bar.
     pub(crate) info_open: bool,
@@ -312,10 +318,13 @@ impl Viewer {
             stage: Rc::default(),
             dock: Rc::default(),
             top: Rc::default(),
+            more: Rc::default(),
             drag: None,
             touchpad_at: None,
             crop: None,
             crop_hover: None,
+            crop_grip: (false, None),
+            crop_next: None,
             info_open: false,
             settings,
             settings_open: false,

@@ -139,6 +139,7 @@ impl Viewer {
         }
         self.drag = None;
         self.crop = None;
+        self.crop_next = None;
         self.running = None;
         self.load_gen += 1;
         self.awaiting = None;
@@ -151,6 +152,7 @@ impl Viewer {
     pub(super) fn open_pasted(&mut self, decoded: Decoded, cx: &mut Context<Self>) {
         self.leave_picture(cx);
         self.path = None;
+        self.info_open = false;
         self.files.clear();
         self._watch = None;
         self.set_doc(Some(Doc::new(None, decoded)));

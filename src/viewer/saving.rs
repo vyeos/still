@@ -65,7 +65,7 @@ impl Viewer {
             None => "Save the pasted image?".to_string(),
         };
         let text = match doc.path {
-            Some(_) => "Rotations and crops you haven't saved are lost if you leave this image.",
+            Some(_) => "Turns, flips and crops you don't save are lost.",
             None => "It isn't in a file yet, and is lost if you leave it.",
         };
         let mut question = Question::new(title, text).answer(Role::Loses, "Don't save", move |viewer, window, cx| {
@@ -128,6 +128,11 @@ impl Viewer {
             return self.ask(question, cx);
         }
         self.write_to(path, then, window, cx);
+    }
+
+    /// Whether Save writes over the open file, and doesn't ask for a new name.
+    pub(crate) fn can_save_over(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.path.is_some()) && self.cannot_save_over().is_none()
     }
 
     /// Why saving over the open file isn't offered, if it isn't: it would lose
