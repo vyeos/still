@@ -298,11 +298,11 @@ impl Viewer {
         let field = mono(12.)
             .id("zoom-level")
             .w(fs(56.))
-            .h(px(28.))
+            .h(px(30.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(r(8.))
+            .rounded(r(theme::round::ROW))
             .border_1();
 
         match &self.zoom_entry {
