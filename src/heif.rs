@@ -70,7 +70,6 @@ fn find<'a>(bytes: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
 
 /// The size of the main picture as stored, before any turn, without what is cut
 /// off its edges (HEVC stores whole blocks).
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn stored_size(file: &[u8]) -> Option<(u32, u32)> {
     let meta = find(file, b"meta")?.get(4..)?;
     let properties = properties(meta, main_item(meta)?)?;

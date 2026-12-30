@@ -17,6 +17,7 @@
 
 mod dialog;
 mod dock;
+mod gpu_image;
 mod stage;
 pub mod tiles;
 mod titlebar;

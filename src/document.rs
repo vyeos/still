@@ -375,6 +375,23 @@ impl Picture {
         Picture { levels: self.levels.iter().map(turn).collect(), size: pose.size(self.size), ..self.clone() }
     }
 
+    /// The same for a whole picture no longer needed as it was. Of a large one
+    /// every copy counts: the smaller textures go first and are made again, and
+    /// the full-size one goes as soon as it is turned.
+    pub fn turned_over(mut self, pose: Pose) -> Picture {
+        if self.partial || pose == Pose::UPRIGHT {
+            return self.posed(pose);
+        }
+        self.levels.truncate(1);
+        let level = self.levels.remove(0);
+        let (w, h) = level_size(&level);
+        let raw =
+            pose_samples::<_, 4>(level.as_bytes(0).expect("a texture has one frame"), w as usize, h as usize, pose);
+        drop(level);
+        let (w, h) = pose.size((w, h));
+        Self::from_bgra(RgbaImage::from_raw(w, h, raw).expect("a turn keeps the size"), self.color)
+    }
+
     /// The part of a whole picture inside the rectangle.
     fn cropped(&self, x: u32, y: u32, w: u32, h: u32) -> Picture {
         debug_assert!(!self.partial, "a picture is decoded in full before it is cropped");
@@ -505,7 +522,7 @@ fn from_bgra(bgra: &[u8], w: u32, h: u32, color: ColorType) -> DynamicImage {
 /// Half size, each pixel the alpha-weighted mean of a 2x2 block. Works on any
 /// 4-channel order with alpha last. `opaque` skips the weighting, which gives
 /// the same result when every alpha is 255.
-fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
+pub fn halve(src: &RgbaImage, opaque: bool) -> RgbaImage {
     let (sw, sh) = (src.width() as usize, src.height() as usize);
     let (w, h) = ((sw / 2).max(1), (sh / 2).max(1));
     let pixels = src.as_raw().as_chunks::<4>().0;
@@ -851,6 +868,11 @@ mod tests {
             assert_eq!(edited.image(), rebuilt.image());
             assert_eq!((edited.size(), edited.levels.len()), (rebuilt.size(), rebuilt.levels.len()));
             assert!(edited.levels.iter().zip(&rebuilt.levels).all(|(a, b)| a.size(0) == b.size(0)));
+        }
+        for turn in TURNS {
+            let (kept, over) = (picture.posed(turn.into()), picture.clone().turned_over(turn.into()));
+            assert_eq!((kept.image(), kept.size()), (over.image(), over.size()));
+            assert!(kept.levels.iter().zip(&over.levels).all(|(a, b)| a.size(0) == b.size(0)) && !over.partial);
         }
         // Even sides halve the same turned or not.
         let (turned, rebuilt) = (picture.posed(Turn::FlipH.into()), Picture::new(&image.fliph()));

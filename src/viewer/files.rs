@@ -7,11 +7,12 @@
 //! no longer a neighbour is dropped, which bounds the memory to two images.
 //!
 //! A neighbour is kept at screen size: only the display textures that showing
-//! it fitted needs (see [`document::Picture::trimmed`]), about 10 MB for any photo on a
-//! 2560×1440 screen instead of about 200 MB for a 24 MP one. A JPEG is even
-//! decoded at a fraction of its size. Stepping onto it shows it at once from
-//! those; the whole image follows when it is needed, to zoom in or crop (see
-//! [`Viewer::need_whole`]), and is let go of again a while after ([`REST`]).
+//! it fitted needs (see [`document::Picture::trimmed`]), about 10 MB for any
+//! photo on a 2560×1440 screen instead of about 200 MB for a 24 MP one. A JPEG,
+//! and a large PNG, TIFF or BMP, is even decoded at a fraction of its size.
+//! Stepping onto it shows it at once from those; the whole image follows when
+//! it is needed, to zoom in or crop (see [`Viewer::need_whole`]), and is let go
+//! of again a while after ([`REST`]).
 //!
 //! A decode can't be stopped half way, so [`DECODES`] at most run at once: with
 //! the arrow key held, the ones for images already passed would otherwise pile
@@ -30,18 +31,20 @@ use crate::family::panel::Page;
 use crate::source::{self, Cancel, Decoded, Parts, Stamp};
 
 /// Images larger than this are not decoded ahead unless they can be decoded at
-/// a fraction of their size (JPEG): each briefly takes 5.3 bytes a pixel for
-/// its display textures, more if it has more than 8 bits a channel. They load
-/// when opened.
+/// a fraction of their size (see [`crate::source`]): each briefly takes 5.3
+/// bytes a pixel for its display textures, more if it has more than 8 bits a
+/// channel. They load when opened.
 const AHEAD_MAX_PIXELS: u64 = 36_000_000;
 
 /// Files decoded at once: the one the user waits for, and one that was started
 /// for a file they have passed since.
 const DECODES: usize = 2;
 
-/// How long the whole image is kept once it is shown fitted again: zooming back
-/// in right away shouldn't have to wait for another decode.
+/// How long the whole image is kept once it is shown fitted (or smaller) again:
+/// zooming back in right away shouldn't have to wait for another decode.
 const REST: Duration = Duration::from_secs(5);
+/// The same once it was edited: more edits, or an undo, are likely to follow.
+const REST_EDITED: Duration = Duration::from_secs(20);
 
 /// How often the open file's folder is looked at for new and removed images.
 const WATCH: Duration = Duration::from_secs(2);
@@ -213,14 +216,17 @@ impl Viewer {
     }
 
     /// Lets go of the whole image once it has been shown fitted for a while: a
-    /// 50 MP photo takes 250 MB, a copy that fills the window about 12.
+    /// 50 MP photo takes 250 MB, a copy that fills the window about 12. What was
+    /// kept to undo crops goes with it, and the file's own bytes.
     /// Called every frame.
     pub(crate) fn rest_whole(&mut self, cx: &mut Context<Self>) {
         if !self.whole_idle() {
             self._rest = None;
         } else if self._rest.is_none() {
+            let untouched = self.doc.as_ref().is_some_and(Doc::untouched);
+            let rest = if untouched { REST } else { REST_EDITED };
             self._rest = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(REST).await;
+                cx.background_executor().timer(rest).await;
                 let now = this.update(cx, |viewer, _| Some((viewer.doc.as_ref()?.picture.clone(), viewer.screen?)));
                 let Ok(Some((picture, fit))) = now else { return };
                 // Of the right size already, unless the window's changed.
@@ -242,9 +248,12 @@ impl Viewer {
 
     /// Nothing under way needs more of the image than showing it fitted does.
     fn whole_idle(&self) -> bool {
-        let fitted = self.zoom.is_none() && self.glide.is_none() && self.typed.is_none();
-        let quiet = self.crop.is_none() && self.running.is_none() && !self.saving && self.ready();
-        fitted && quiet && self.doc.as_ref().zip(self.screen).is_some_and(|(doc, fit)| doc.can_shed(fit))
+        let quiet = self.glide.is_none() && self.typed.is_none() && self.crop.is_none() && self.running.is_none();
+        let Some((doc, fit)) = self.doc.as_ref().zip(self.screen) else {
+            return false;
+        };
+        let small = self.zoom.is_none_or(|zoom| no_larger_than_fitted(zoom, doc.picture.size(), fit));
+        quiet && small && !self.saving && self.ready() && doc.can_shed(fit)
     }
 
     fn set_doc(&mut self, doc: Option<Doc>) {
@@ -455,6 +464,12 @@ impl Viewer {
     }
 }
 
+/// Whether an image of `size` at `zoom` shows no larger than fitted into `fit`.
+fn no_larger_than_fitted(zoom: f32, size: (u32, u32), fit: (u32, u32)) -> bool {
+    let width = size.0.max(1) as f32;
+    zoom <= (document::shown_width(size, fit) / width).min(1.) * 1.001
+}
+
 fn changed_at(folder: &Path) -> Option<SystemTime> {
     std::fs::metadata(folder).and_then(|m| m.modified()).ok()
 }
@@ -479,7 +494,15 @@ fn neighbour(files: &[PathBuf], path: &Path, direction: isize, there: impl Fn(&P
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::neighbour;
+    use super::{neighbour, no_larger_than_fitted};
+
+    #[test]
+    fn zoomed_out_needs_no_more_than_fitted() {
+        let small = |zoom, size| no_larger_than_fitted(zoom, size, (1000, 800));
+        assert!(small(0.1, (8000, 6000)) && small(0.05, (8000, 6000)) && !small(0.15, (8000, 6000)));
+        // Fit never enlarges.
+        assert!(small(1., (300, 200)) && !small(1.5, (300, 200)));
+    }
 
     #[test]
     fn stepping_skips_what_is_gone() {

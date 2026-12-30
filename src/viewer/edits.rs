@@ -18,13 +18,15 @@ use crate::source::{Parts, Source};
 /// Whole pictures kept from before the last crops, for a quick undo. Older ones
 /// are made again from the file.
 const KEPT: usize = 2;
-/// And how much memory they may take together.
-const KEPT_BYTES: usize = 512 << 20;
+/// And how much memory they may take together: one of 24 megapixels.
+const KEPT_BYTES: usize = 128 << 20;
 
 /// How a picture with other edits is made from what there is.
 enum Route {
     /// Every texture turned.
     Turn(Picture, Pose),
+    /// The same for a picture nothing else needs, without having it twice.
+    TurnOver(Picture, Pose),
     /// Edits made on top of an earlier picture.
     Onward(Picture, Vec<Edit>),
     /// All over again, from the file.
@@ -35,6 +37,7 @@ impl Route {
     fn run(self) -> Result<Picture> {
         match self {
             Route::Turn(picture, pose) => Ok(picture.posed(pose)),
+            Route::TurnOver(picture, pose) => Ok(picture.turned_over(pose)),
             Route::Onward(picture, edits) => Ok(picture.edited(&edits)),
             Route::Source(source, frame, edits) => {
                 let picture = match source.parts {
@@ -63,6 +66,17 @@ impl Doc {
         match onward {
             Some((edits, picture)) => Route::Onward(picture.clone(), self.history[edits.len()..].to_vec()),
             None => Route::Source(self.source.clone(), self.frame(), self.history.clone()),
+        }
+    }
+
+    /// The same for the picture that takes the place of the whole one, which
+    /// goes along if it only has to be turned.
+    fn onward_route(&mut self) -> Route {
+        let spare = self.playing.is_none() && self.can_replay();
+        let turns = self.whole.as_ref().and_then(|(edits, _)| document::turns_between(edits, &self.history));
+        match turns.map(Pose::of).filter(|pose| spare && *pose != Pose::UPRIGHT) {
+            Some(pose) => Route::TurnOver(self.whole.take().expect("just looked at").1, pose),
+            None => self.route(),
         }
     }
 
@@ -125,7 +139,7 @@ impl Viewer {
         if self.running.is_some() || !self.ready() {
             return;
         }
-        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(doc) = self.doc.as_mut() else { return };
         let edits = doc.history.clone();
         let turns = (doc.shown != edits).then(|| document::turns_between(&doc.shown, &edits));
         let work = match turns {
@@ -138,11 +152,12 @@ impl Viewer {
             }
             None if !doc.picture.partial || !(doc.want_whole || doc.whole.is_some()) => return,
             _ => {
-                let route = doc.route();
+                let route = doc.onward_route();
                 cx.background_executor().spawn(async move { route.run() })
             }
         };
         let generation = self.load_gen;
+        self._rest = None;
         self.running = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |viewer, cx| {
@@ -337,12 +352,82 @@ mod tests {
             doc.can_shed(fit)
         };
         assert!(!with(|d| d.path = None), "a pasted image is nowhere else");
-        assert!(!with(|d| d.history = vec![RIGHT]));
-        assert!(!with(|d| d.undone = vec![CROP]));
-        assert!(!with(|d| d.own = true));
-        assert!(!with(|d| d.format = Format::Heic), "slow to decode again");
+        assert!(!with(|d| d.history = vec![RIGHT]), "not on screen yet");
+        let slow = |d: &mut Doc| {
+            let mut source = d.source.without_data();
+            source.format = Format::Heic;
+            d.source = Arc::new(source);
+        };
+        assert!(!with(slow), "slow to decode again");
+        // The edits can be made again, from the bytes of the file as it was.
+        let edited = |d: &mut Doc| (d.shown, d.history) = (vec![RIGHT], vec![RIGHT]);
+        assert!(with(edited) && with(|d| d.undone = vec![CROP]) && with(|d| d.own = true));
         // The window needs all of it.
         assert!(!doc(false).can_shed((4000, 3000)));
+    }
+
+    /// A document of a file on disk, whose bytes can be let go of.
+    fn doc_of_file(folder: &str) -> (std::path::PathBuf, Doc) {
+        let dir = crate::save::tests::folder(folder);
+        let path = dir.join("a.bmp");
+        // Over what is always kept in memory.
+        std::fs::write(&path, encoded(&photo(1500, 1000), Format::Bmp)).unwrap();
+        let source = Arc::new(Source::read(&path).unwrap());
+        let picture = source.whole().unwrap();
+        (dir, Doc::new(Some(path), Decoded { source, picture }))
+    }
+
+    #[test]
+    fn the_file_is_let_go_of_only_while_nothing_was_done_to_it() {
+        let (dir, mut doc) = doc_of_file("let-go");
+        let fit = (100, 100);
+        assert!(doc.source.held() > super::super::SMALL_FILE);
+        // Even when the window needs every pixel.
+        assert!(doc.can_shed((4000, 3000)));
+        // Edited, or saved over: the bytes stay, the pixels go.
+        for change in [|d: &mut Doc| (d.shown, d.history) = (vec![CROP], vec![CROP]), |d: &mut Doc| d.own = true] {
+            let decoded = Decoded { source: doc.source.clone(), picture: doc.picture.clone() };
+            let mut doc = Doc::new(doc.path.clone(), decoded);
+            change(&mut doc);
+            let picture = doc.picture.edited(&doc.history);
+            doc.set_whole(doc.history.clone(), picture.clone());
+            doc.picture = picture;
+            doc.shed(&doc.picture.fitted(fit), fit);
+            assert!(doc.picture.partial && doc.whole.is_none() && doc.kept.is_empty());
+            assert!(doc.source.held() > 0);
+            std::fs::rename(dir.join("a.bmp"), dir.join("b.bmp")).unwrap();
+            check(&doc);
+            doc.history.clear();
+            check(&doc);
+            std::fs::rename(dir.join("b.bmp"), dir.join("a.bmp")).unwrap();
+        }
+        doc.shed(&doc.picture.fitted(fit), fit);
+        assert!(doc.source.held() == 0 && !doc.can_shed(fit));
+        // Without them, an edited picture isn't let go of: the file may change.
+        let mut edited = doc_of_file("let-go-2").1;
+        edited.source = Arc::new(edited.source.without_data());
+        (edited.shown, edited.history) = (vec![RIGHT], vec![RIGHT]);
+        assert!(!edited.can_shed(fit));
+        // They are read again for what needs them.
+        check(&doc);
+        assert!(doc.source.held() > 0);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(edited.path.unwrap().parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_whole_picture_is_turned_without_keeping_the_old_one() {
+        let mut doc = doc(false);
+        doc.history = vec![RIGHT];
+        let route = doc.onward_route();
+        assert!(matches!(route, Route::TurnOver(..)) && doc.whole.is_none());
+        let turned = route.run().unwrap();
+        assert_eq!(turned.image(), document::replay(doc.source.pixels().unwrap(), Pose::UPRIGHT, &doc.history));
+        doc.set_whole(doc.history.clone(), turned);
+        // Nothing to turn, or a crop: it stays.
+        assert!(matches!(doc.onward_route(), Route::Turn(..)) && doc.whole.is_some());
+        doc.history.push(CROP);
+        assert!(matches!(doc.onward_route(), Route::Onward(..)) && doc.whole.is_some());
     }
 
     #[test]

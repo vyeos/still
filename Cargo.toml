@@ -33,6 +33,10 @@ unicode-segmentation = "1"
 # (src/source.rs). `image` decodes JPEG with it too, but can't do either.
 zune-core = "0.5"
 zune-jpeg = "0.5.17"
+# Large PNG and TIFF files a band of rows at a time (src/rows.rs), which `image`
+# can only decode whole; it uses both itself.
+png = "0.18"
+tiff = "0.11"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # From 5.4.2 on, a file that doesn't fit in the Recycle Bin stays instead of being
@@ -75,10 +79,6 @@ objc2-image-io = { version = "0.3", default-features = false, features = ["std",
 embed-resource = "3"
 ico = "0.6"
 resvg = "0.51"
-
-[dev-dependencies]
-# Makes files of several pages for the tests.
-tiff = "0.11"
 
 [[test]]
 name = "print_macos"

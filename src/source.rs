@@ -1,10 +1,10 @@
 //! The open file: its bytes, and how to get pixels out of them.
 //!
 //! A [`Source`] keeps the file as it was read, still compressed. Pixels come out
-//! of it in three ways: a quick picture just large enough for the window (JPEG
-//! only, by decoding fewer of each block's frequencies), the whole picture for
-//! zooming in, and the untouched pixels a save starts from. Nothing here touches
-//! the UI.
+//! of it in three ways: a quick picture just large enough for the window (a JPEG
+//! by decoding fewer of each block's frequencies, a large PNG, TIFF or BMP by
+//! halving it as it is read, see [`crate::rows`]), the whole picture for zooming
+//! in, and the untouched pixels a save starts from. Nothing here touches the UI.
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,12 @@ use zune_jpeg::JpegDecoder;
 
 use crate::color::{self, ToSrgb};
 use crate::document::{self, Picture, Pose};
-use crate::{avif, exif, heic};
+use crate::rows::Rows;
+use crate::{avif, exif, heic, heif};
+
+/// From this many pixels on, a PNG, TIFF or BMP is only made as large as the
+/// window needs. Smaller ones are quick to have whole, ready to zoom in on.
+const LARGE: u64 = 12_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -194,12 +199,23 @@ pub fn open(path: &Path, fit: Option<(u32, u32)>, cancel: &Cancel) -> Result<Dec
 /// The same ahead of time, unless the image has more than `max_pixels` and can't
 /// be decoded small: `None` leaves it for when it is opened.
 pub fn open_ahead(path: &Path, fit: Option<(u32, u32)>, max_pixels: u64, cancel: &Cancel) -> Option<Result<Decoded>> {
-    let source = match cancel.check().and_then(|()| Source::read(path)) {
-        Ok(source) => source,
+    let large = |(w, h): (u32, u32)| w as u64 * h as u64 > max_pixels;
+    let read = cancel.check().and_then(|()| {
+        // Stamped before it is read: a change from here on counts as one.
+        let stamp = Stamp::of(path).map_err(unreadable)?;
+        let bytes = std::fs::read(path).map_err(unreadable)?;
+        // Of these a source only knows the size once the pixels are decoded.
+        let slow = matches!(Format::guess(&bytes), Some(Format::Avif | Format::Heic));
+        if slow && heif::stored_size(&bytes).is_some_and(large) {
+            return Ok(None);
+        }
+        Source::of_file(path, stamp, bytes).map(Some)
+    });
+    let source = match read {
+        Ok(source) => source?,
         Err(err) => return Some(Err(err)),
     };
-    let large = source.size.0 as u64 * source.size.1 as u64 > max_pixels;
-    if large && source.small_scale(fit).is_none() {
+    if large(source.size) && source.small_scale(fit).is_none() && source.halvings(fit).is_none() {
         return None;
     }
     if let Err(err) = cancel.check() {
@@ -220,6 +236,10 @@ impl Source {
         // Stamped before it is read: a change from here on counts as one.
         let stamp = Stamp::of(path).map_err(unreadable)?;
         let bytes = std::fs::read(path).map_err(unreadable)?;
+        Source::of_file(path, stamp, bytes)
+    }
+
+    fn of_file(path: &Path, stamp: Stamp, bytes: Vec<u8>) -> Result<Source> {
         let mut source = Source::from_bytes(bytes)?;
         source.path = Some(path.to_path_buf());
         source.stamp = stamp;
@@ -288,6 +308,16 @@ impl Source {
         }
     }
 
+    /// The bytes of the file that are in memory now.
+    pub fn held(&self) -> usize {
+        self.data.get().map_or(0, |data| data.len())
+    }
+
+    /// Whether the pixels take long to decode.
+    pub fn slow(&self) -> bool {
+        matches!(self.format, Format::Avif | Format::Heic)
+    }
+
     /// The file's bytes, as they were when it was opened: an error once another
     /// program changed it.
     pub fn data(&self) -> Result<Arc<Vec<u8>>> {
@@ -304,10 +334,11 @@ impl Source {
     }
 
     fn decoded(self, fit: Option<(u32, u32)>) -> Result<Decoded> {
-        let picture = match self.small_scale(fit) {
-            Some(scale) => self.jpeg(Some(scale)).or_else(|_| self.whole())?,
-            None => self.whole()?,
+        let small = match self.small_scale(fit) {
+            Some(scale) => self.jpeg(Some(scale)).ok(),
+            None => self.halvings(fit).and_then(|halvings| self.by_rows(halvings).ok()),
         };
+        let picture = small.map_or_else(|| self.whole(), Ok)?;
         let picture = fit.map_or_else(|| picture.clone(), |fit| picture.fitted(fit));
         Ok(Decoded { source: Arc::new(self), picture })
     }
@@ -324,12 +355,43 @@ impl Source {
             .find(|s| width(*s) >= shown)
     }
 
+    /// How often a large PNG, TIFF or BMP can be halved while it is read and
+    /// still fill `fit`, if at all.
+    fn halvings(&self, fit: Option<(u32, u32)>) -> Option<u32> {
+        let large = self.size.0 as u64 * self.size.1 as u64 >= LARGE;
+        let shown = document::shown_width(self.size, fit.filter(|_| large && self.parts != Parts::Frames)?);
+        let halvings = (1..=8).rev().find(|n| (self.size.0 >> n) as f32 >= shown)?;
+        let data = self.data().ok()?;
+        self.rows(&data).map(|_| halvings)
+    }
+
+    fn rows<'a>(&self, data: &'a [u8]) -> Option<Rows<'a>> {
+        // Turning the size a second time gives the one stored.
+        Rows::new(data, self.format, self.pose.size(self.size), self.color)
+    }
+
+    /// A PNG, TIFF or BMP without ever having all of its own pixels in memory.
+    fn by_rows(&self, halvings: u32) -> Result<Picture> {
+        let data = self.data()?;
+        let rows = self.rows(&data).context("not a kind that is read by rows")?;
+        let to_srgb = self.to_srgb(self.color);
+        let bgra = rows.read(halvings, |band| {
+            if let Some(to_srgb) = &to_srgb {
+                to_srgb.bgra(band);
+            }
+        })?;
+        Ok(self.upright(bgra, self.color, halvings > 0))
+    }
+
     /// The whole picture, ready to show: upright and in the screen's colors.
     pub fn whole(&self) -> Result<Picture> {
-        if self.format == Format::Jpeg {
-            if let Ok(picture) = self.jpeg(None) {
-                return Ok(picture);
-            }
+        let direct = match self.format {
+            Format::Jpeg => self.jpeg(None),
+            Format::Png | Format::Tiff | Format::Bmp => self.by_rows(0),
+            _ => Err(anyhow!("only as pixels")),
+        };
+        if let Ok(picture) = direct {
+            return Ok(picture);
         }
         let image = self.pixels()?;
         let bgra = document::to_bgra(&image);
@@ -343,13 +405,20 @@ impl Source {
         self.shown(document::to_bgra(&image), image.color(), false)
     }
 
+    fn to_srgb(&self, color: ColorType) -> Option<ToSrgb> {
+        self.icc.as_deref().filter(|icc| color::fits(icc, !color.has_color())).and_then(ToSrgb::new)
+    }
+
     /// Pixels as stored, made ready to show.
     fn shown(&self, mut bgra: RgbaImage, color: ColorType, scaled: bool) -> Picture {
-        if let Some(to_srgb) =
-            self.icc.as_deref().filter(|icc| color::fits(icc, !color.has_color())).and_then(ToSrgb::new)
-        {
+        if let Some(to_srgb) = self.to_srgb(color) {
             to_srgb.bgra(&mut bgra);
         }
+        self.upright(bgra, color, scaled)
+    }
+
+    /// Pixels in the screen's colors, turned the way they are shown.
+    fn upright(&self, mut bgra: RgbaImage, color: ColorType, scaled: bool) -> Picture {
         if self.pose != Pose::UPRIGHT {
             let turned = document::pose_image(&DynamicImage::ImageRgba8(bgra), self.pose);
             let DynamicImage::ImageRgba8(turned) = turned else { unreachable!("a turn keeps the layout") };
@@ -615,6 +684,44 @@ pub mod tests {
             // The window needs all of it: no use in a smaller one.
             assert!(source.small_scale(Some((1500, 1000))).is_none());
         }
+    }
+
+    #[test]
+    fn large_files_are_halved_as_they_are_read() {
+        let image = photo(4801, 3000);
+        for format in [Format::Png, Format::Tiff, Format::Bmp] {
+            let source = Source::from_bytes(encoded(&image, format)).unwrap();
+            assert_eq!(source.halvings(Some((1100, 5000))), Some(2), "{format:?}");
+            assert!(source.halvings(Some((4000, 5000))).is_none(), "the window needs more than half");
+            assert!(source.halvings(None).is_none());
+            let whole = source.whole().unwrap();
+            assert!(!whole.partial);
+            assert_eq!(whole.image(), image);
+            let small = source.by_rows(2).unwrap();
+            assert!(small.partial);
+            assert_eq!((small.size(), document::level_size(&small.levels[0])), ((4801, 3000), (1200, 750)));
+            assert!(small.levels[0].as_bytes(0) == whole.levels[2].as_bytes(0));
+            let decoded = source.decoded(Some((1100, 5000))).unwrap();
+            assert!(decoded.picture.partial);
+        }
+        // Small ones are there whole.
+        let source = Source::from_bytes(encoded(&photo(1600, 1000), Format::Png)).unwrap();
+        assert!(source.halvings(Some((100, 100))).is_none());
+    }
+
+    #[test]
+    fn a_large_heic_is_not_decoded_to_learn_its_size() {
+        let dir = crate::save::tests::folder("heic-ahead");
+        let path = dir.join("a.avif");
+        // Says it is a picture of 64×48, and has no pixels: decoding it fails.
+        let mut bytes = include_bytes!("../tests/data/colors.avif").to_vec();
+        let pixels = bytes.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+        bytes[pixels..].fill(0);
+        std::fs::write(&path, bytes).unwrap();
+        let ahead = |max| open_ahead(&path, Some((10, 10)), max, &Cancel::default());
+        assert!(ahead(64 * 48 - 1).is_none());
+        assert!(ahead(64 * 48).unwrap().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn from_level(picture: &Picture, width: f32) -> DynamicImage {

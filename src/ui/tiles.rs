@@ -13,12 +13,13 @@
 //! masked.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui::*;
 use image::RgbaImage;
 use rayon::prelude::*;
 
+use super::gpu_image::GpuImage;
 use crate::document::{MAX_WHOLE, Picture, level_size, to_texture};
 
 /// Side of a tile's own place, in pixels of the texture it is cut from.
@@ -30,7 +31,7 @@ const OVERLAP: (u32, u32) = (4, 80);
 const OFF: f64 = 0.05;
 /// Tiles made in one frame: about a millisecond each.
 const A_FRAME: usize = 2;
-/// Tiles kept when they are out of view, some 4 MB each.
+/// Tiles kept when they are out of view, some 4 MB each on the graphics card.
 const KEPT: usize = 16;
 
 /// Tiles along one side of a texture.
@@ -95,21 +96,21 @@ struct Tile {
     x: Span,
     y: Span,
     overlap: (u32, u32),
-    texture: Arc<RenderImage>,
+    texture: GpuImage,
 }
 
 /// The tiles of the image on screen.
 #[derive(Default)]
 pub struct Tiles {
     /// The texture they are cut from.
-    of: Option<Arc<RenderImage>>,
+    of: Weak<RenderImage>,
     there: HashMap<(u32, u32), Tile>,
 }
 
 impl Tiles {
     /// Lets go of everything: another image, or one shown whole.
     pub fn clear(&mut self) {
-        self.of = None;
+        self.of = Weak::new();
         self.there.clear();
     }
 
@@ -133,9 +134,9 @@ impl Tiles {
             let _ = window.paint_image(rect, rect, Corners::default(), level.clone(), 0, false);
             return false;
         }
-        if self.of.as_ref().is_none_or(|of| !Arc::ptr_eq(of, level)) {
+        if !std::ptr::eq(self.of.as_ptr(), Arc::as_ptr(level)) {
             self.clear();
-            self.of = Some(level.clone());
+            self.of = Arc::downgrade(level);
         }
         let whole = |level: &&Arc<RenderImage>| level_size(level).0.max(level_size(level).1) <= MAX_WHOLE;
         let Some(base) = picture.levels.iter().find(whole) else { return false };
@@ -171,7 +172,7 @@ impl Tiles {
                 if made < A_FRAME {
                     made += 1;
                     let (x, y) = (row.span(cell.0), column.span(cell.1));
-                    let texture = cut(level, x.clone(), y.clone());
+                    let texture = GpuImage::new(cut(level, x.clone(), y.clone()));
                     let tile = Tile { x, y, overlap: (row.overlap, column.overlap), texture };
                     self.there.insert(cell, tile);
                 } else {
@@ -181,20 +182,22 @@ impl Tiles {
             let edge = |row: &Row, tile: u32| row.on_screen(row.edge(tile));
             let place =
                 logical(edge(&row, cell.0), edge(&column, cell.1), edge(&row, cell.0 + 1), edge(&column, cell.1 + 1));
-            let (texture, bounds) = match self.there.get(&cell) {
-                Some(Tile { x, y, overlap, texture }) => {
-                    let ((left, right), (top, bottom)) = (row.place(x, overlap.0), column.place(y, overlap.1));
-                    (texture, logical(left, top, right, bottom))
-                }
-                None => (base, image),
-            };
             window.with_content_mask(Some(ContentMask { bounds: place }), |window| {
-                let _ = window.paint_image(bounds, bounds, Corners::default(), texture.clone(), 0, false);
+                if let Some(Tile { x, y, overlap, texture }) = self.there.get_mut(&cell) {
+                    let ((left, right), (top, bottom)) = (row.place(x, overlap.0), column.place(y, overlap.1));
+                    if texture.paint(logical(left, top, right, bottom), window).is_ok() {
+                        return;
+                    }
+                    // Cut again in the next frame.
+                    self.there.remove(&cell);
+                    missing = true;
+                }
+                let _ = window.paint_image(image, image, Corners::default(), base.clone(), 0, false);
             });
         }
-        if self.there.len() > KEPT {
-            self.there.retain(|cell, _| across.contains(&cell.0) && down.contains(&cell.1));
-        }
+        let in_view = |cell: &(u32, u32)| across.contains(&cell.0) && down.contains(&cell.1);
+        let full = self.there.len() > KEPT;
+        self.there.retain(|cell, tile| in_view(cell) || (!full && tile.texture.hold(window).is_ok()));
         missing
     }
 }

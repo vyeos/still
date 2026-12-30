@@ -127,24 +127,51 @@ impl Doc {
         self.shown.is_empty() && self.history.is_empty() && self.saved.is_empty() && !self.own
     }
 
-    /// Whether there are textures that showing it fitted into `fit` doesn't
-    /// need, and they can go: the file has them, and is quick to decode again.
-    fn can_shed(&self, fit: (u32, u32)) -> bool {
-        let quick = !matches!(self.format, Format::Avif | Format::Heic);
-        quick
-            && self.path.is_some()
-            && self.as_opened()
-            && self.undone.is_empty()
-            && self.playing.is_none()
-            && self.picture.too_much_for(fit)
+    /// Nothing was done to it, or undone again: there is nothing to lose.
+    pub(super) fn untouched(&self) -> bool {
+        self.as_opened() && self.undone.is_empty()
     }
 
-    /// Lets go of them: `fitted` is the picture made for `fit`.
+    /// Whether every picture with edits can be made again. For one that was
+    /// edited, the file's bytes have to be in memory: the file itself may be
+    /// changed or gone, or be Still's own save by now.
+    fn can_replay(&self) -> bool {
+        self.untouched() || self.source.held() > 0
+    }
+
+    /// Whether there are textures that showing it fitted into `fit` doesn't
+    /// need, and they can go: they are quick to make again.
+    fn can_shed_pixels(&self, fit: (u32, u32)) -> bool {
+        let settled = self.path.is_some() && self.shown == self.history && self.can_replay();
+        settled && !self.source.slow() && self.picture.too_much_for(fit)
+    }
+
+    /// Whether the file's bytes can go, to be read again when they are needed.
+    /// Never with an edit made: after a save over the file, they are all there
+    /// is of the picture before it.
+    fn can_shed_file(&self) -> bool {
+        self.path.is_some() && self.untouched() && !self.source.slow() && self.source.held() > SMALL_FILE
+    }
+
+    /// Whether there is anything to let go of while it is shown fitted into `fit`.
+    fn can_shed(&self, fit: (u32, u32)) -> bool {
+        let kept = !self.kept.is_empty() && self.can_replay();
+        self.playing.is_none() && (kept || self.can_shed_pixels(fit) || self.can_shed_file())
+    }
+
+    /// Lets go of it: `fitted` is the picture made for `fit`.
     fn shed(&mut self, fitted: &Picture, fit: (u32, u32)) {
-        self.picture = fitted.trimmed(fit);
-        self.whole = None;
-        self.kept.clear();
-        self.want_whole = false;
+        if self.can_shed_pixels(fit) {
+            self.picture = fitted.trimmed(fit);
+            self.whole = None;
+            self.want_whole = false;
+        }
+        if self.can_replay() {
+            self.kept.clear();
+        }
+        if self.can_shed_file() {
+            self.source = Arc::new(self.source.without_data());
+        }
     }
 
     /// The frame shown, for an animation.
@@ -157,6 +184,9 @@ impl Doc {
         self.path.as_deref().map_or_else(|| PASTED.to_string(), file_name)
     }
 }
+
+/// Files up to this large stay in memory while they are shown.
+const SMALL_FILE: usize = 4 << 20;
 
 const PASTED: &str = "Pasted image";
 

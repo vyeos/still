@@ -35,6 +35,7 @@ mod pdf;
 mod platform;
 mod prefs;
 mod print;
+mod rows;
 mod save;
 mod source;
 mod theme;

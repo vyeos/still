@@ -327,6 +327,9 @@ impl Viewer {
         }
         let Some(doc) = self.doc.as_mut() else { return };
         doc.saved = write.edits;
+        // The bytes this save was made from: if it went over the file, they are
+        // all there is to undo to.
+        doc.source = write.source;
         (doc.format, doc.stamp, doc.own) = (write.format, stamp, true);
         let moved = doc.path.as_ref() != Some(&write.path);
         doc.path = Some(write.path.clone());
