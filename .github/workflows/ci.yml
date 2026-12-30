@@ -14,12 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Not for pull requests from forks: whoever sends one decides what it runs, so they always go to GitHub's machine.
+  machine:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/machine.yml
+    permissions: {}
+    secrets:
+      RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+
+  # Windows on the owner's laptop when it is free (see machine.yml).
   build:
+    needs: machine
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-22.04, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'windows-latest' && needs.machine.outputs.windows || matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -32,14 +44,17 @@ jobs:
             libheif1 xvfb
 
       - uses: dtolnay/rust-toolchain@stable
+      # The laptop keeps its build folder.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Build
         run: cargo build --locked
 
       - name: Test
         if: runner.os != 'Linux'
-        run: cargo test --locked --bins --test print_macos
+        # Not the clipboard on the laptop: its owner may be using it.
+        run: cargo test --locked --bins --test print_macos ${{ runner.environment == 'self-hosted' && '-- --skip copied_and_pasted' || '' }}
 
       # With a screen, for the clipboard, and a decoder for HEIC.
       - name: Test on Linux
