@@ -720,7 +720,11 @@ pub mod tests {
         std::fs::write(&path, bytes).unwrap();
         let ahead = |max| open_ahead(&path, Some((10, 10)), max, &Cancel::default());
         assert!(ahead(64 * 48 - 1).is_none());
-        assert!(ahead(64 * 48).unwrap().is_err());
+        let decoded = ahead(64 * 48).expect("one that is small enough is decoded");
+        // macOS's decoder makes a picture of it all the same.
+        if !cfg!(target_os = "macos") {
+            assert!(decoded.is_err());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
